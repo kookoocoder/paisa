@@ -3,6 +3,8 @@ default_source = "upstox"
 default_interval = "5minute"
 default_period = "5d"
 token_env_var = "UPSTOX_ANALYTICS_TOKEN"
+api_key_env = "UPSTOX_API_KEY"
+api_secret_env = "UPSTOX_API_SECRET"
 
 [ai_harness]
 model_provider = "lmstudio"

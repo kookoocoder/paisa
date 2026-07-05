@@ -79,7 +79,11 @@ def create_app(config: LivePaperConfig | None = None) -> FastAPI:
         await websocket.accept()
         queue = engine.subscribe()
         try:
-            await websocket.send_json(await engine.state())
+            cached = engine.cached_state()
+            if cached is not None:
+                await websocket.send_json(cached)
+            else:
+                await websocket.send_json(engine.warming_state())
             while True:
                 text = await queue.get()
                 await websocket.send_text(text)

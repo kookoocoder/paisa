@@ -188,6 +188,160 @@ def evaluate_exit(call: LiveTradeCall, live_ltp: float) -> tuple[str | None, str
     return None, ""
 
 
+def _atr_distance(ltp: float, atr: float) -> float:
+    return max(float(atr or 0.0), ltp * 0.002, 0.05)
+
+
+def suggested_quantity(equity: float, ltp: float, max_position_pct: float) -> int:
+    """Paper quantity from equity cap and last price.
+
+    Args:
+        equity: Current portfolio equity in INR.
+        ltp: Reference last traded price in INR.
+        max_position_pct: Maximum fraction of equity to deploy.
+
+    Returns:
+        Whole-share quantity, or ``0`` when inputs are invalid.
+
+    Example:
+        ``suggested_quantity(100_000, 2500.0, 0.20)`` returns ``8``.
+    """
+    if equity <= 0 or ltp <= 0:
+        return 0
+    return int((equity * max_position_pct) // ltp)
+
+
+def prediction_trade_call(
+    symbol: str,
+    segment: str,
+    stock_name: str,
+    ltp: float,
+    atr: float,
+    signal: dict[str, Any],
+    *,
+    equity: float = 0.0,
+    max_position_pct: float = 0.20,
+    risk: LiveTradeRiskConfig | None = None,
+    open_quantity: int = 0,
+) -> LiveTradeCall | None:
+    """Build a trade-call card from the intelligence ``next_move`` signal.
+
+    Args:
+        symbol: NSE trading symbol.
+        segment: Exchange segment such as ``NSE_EQ``.
+        stock_name: Company display name.
+        ltp: Current reference price in INR.
+        atr: ATR(14) from enriched candles.
+        signal: Output of ``score_next_move``.
+        equity: Portfolio equity for quantity sizing.
+        max_position_pct: Max position fraction from broker config.
+        risk: ATR multipliers for stop and target.
+        open_quantity: Open long quantity, used for bearish exit advisories.
+
+    Returns:
+        A ``LiveTradeCall`` preview, or ``None`` when the signal is neutral.
+
+    Example:
+        ``prediction_trade_call("RELIANCE", "NSE_EQ", "Reliance", 2500.0, 12.0, signal).status``
+        returns ``"SIGNAL"`` for actionable predictions.
+    """
+    action = str(signal.get("action", "no_trade"))
+    if action == "no_trade":
+        return None
+
+    reasons = list(signal.get("reasons", []))
+    cfg = risk or LiveTradeRiskConfig()
+    atr_distance = _atr_distance(ltp, atr)
+    quantity = suggested_quantity(equity, ltp, max_position_pct)
+
+    if action == "paper_long_candidate":
+        preview = signal_call_preview(symbol, segment, stock_name, ltp, atr, reasons, risk)
+        preview.quantity = quantity
+        return preview
+
+    if action == "avoid_long_or_exit":
+        stop = round(ltp + atr_distance * cfg.atr_sl_mult, 4)
+        target = round(ltp - atr_distance * cfg.atr_target_mult, 4)
+        if open_quantity > 0:
+            return LiveTradeCall(
+                symbol=symbol,
+                segment=segment,
+                stock_name=stock_name,
+                call="SELL",
+                entry_inr=round(ltp, 4),
+                stop_loss_inr=stop,
+                target_inr=target,
+                trailing_sl_inr=stop,
+                status="SIGNAL",
+                quantity=int(open_quantity),
+                live_ltp_at_signal=round(ltp, 4),
+                signal_reasons=reasons,
+            )
+        return LiveTradeCall(
+            symbol=symbol,
+            segment=segment,
+            stock_name=stock_name,
+            call="AVOID",
+            entry_inr=round(ltp, 4),
+            stop_loss_inr=stop,
+            target_inr=target,
+            trailing_sl_inr=stop,
+            status="SIGNAL",
+            quantity=0,
+            live_ltp_at_signal=round(ltp, 4),
+            signal_reasons=reasons,
+        )
+    return None
+
+
+def synthesize_open_trade_call(
+    symbol: str,
+    segment: str,
+    stock_name: str,
+    entry_inr: float,
+    current_ltp: float,
+    atr: float,
+    quantity: int,
+    signal_reasons: list[str] | None = None,
+    opened_at: str | None = None,
+    risk: LiveTradeRiskConfig | None = None,
+) -> LiveTradeCall:
+    """Reconstruct an open long call from position entry data.
+
+    Args:
+        symbol: NSE trading symbol.
+        segment: Exchange segment such as ``NSE_EQ``.
+        stock_name: Company display name.
+        entry_inr: Average entry price in INR.
+        current_ltp: Current mark price in INR.
+        atr: ATR(14) from enriched candles.
+        quantity: Open share quantity.
+        signal_reasons: Optional reasons to display on the call card.
+        opened_at: ISO timestamp for the original entry.
+        risk: ATR multipliers for stop, target, and trail.
+
+    Returns:
+        An ``OPEN`` status call with trailing stop applied to the current LTP.
+
+    Example:
+        ``synthesize_open_trade_call("TCS", "NSE_EQ", "TCS", 3500.0, 3520.0, 8.0, 5).status``
+        returns ``"OPEN"``.
+    """
+    call = build_entry_call(
+        symbol,
+        segment,
+        stock_name,
+        entry_inr,
+        atr,
+        quantity,
+        signal_reasons or [],
+        risk,
+    )
+    if opened_at:
+        call.opened_at = opened_at
+    return update_trailing_stop(call, current_ltp, atr, risk)
+
+
 def signal_call_preview(
     symbol: str,
     segment: str,
@@ -215,7 +369,7 @@ def signal_call_preview(
         ``signal_call_preview("TCS", "NSE_EQ", "TCS", 3500.0, 8.0, ["ML UP"]).status`` returns ``"SIGNAL"``.
     """
     cfg = risk or LiveTradeRiskConfig()
-    atr_distance = max(float(atr or 0.0), live_ltp * 0.002, 0.05)
+    atr_distance = _atr_distance(live_ltp, atr)
     stop = round(live_ltp - atr_distance * cfg.atr_sl_mult, 4)
     target = round(live_ltp + atr_distance * cfg.atr_target_mult, 4)
     return LiveTradeCall(

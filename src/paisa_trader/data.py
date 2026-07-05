@@ -113,6 +113,16 @@ def get_upstox_client():
     return upstox_client.HistoryApi(upstox_client.ApiClient(configuration))
 
 
+def upstox_api_key() -> str:
+    """Return the Upstox API key (client id) from environment variables."""
+    return os.environ.get("UPSTOX_API_KEY", "").strip()
+
+
+def upstox_api_secret() -> str:
+    """Return the Upstox API secret (client secret) from environment variables."""
+    return os.environ.get("UPSTOX_API_SECRET", "").strip()
+
+
 def upstox_access_token() -> str:
     """Return the Upstox bearer token from environment variables.
 
@@ -472,8 +482,16 @@ def download_candles(
     written: dict[str, Path] = {}
     for symbol in request.symbols:
         path = candle_path(symbol, request.period, request.interval)
-        if path.exists() and not force:
-            written[symbol] = path
+        if not force:
+            for candidate in _symbol_cache_candidates(symbol):
+                cached = candle_path(candidate, request.period, request.interval)
+                if cached.exists():
+                    written[symbol] = cached
+                    break
+            else:
+                df = download_upstox_symbol(symbol, request.period, request.interval)
+                df.to_parquet(path, index=False)
+                written[symbol] = path
             continue
         df = download_upstox_symbol(symbol, request.period, request.interval)
         df.to_parquet(path, index=False)

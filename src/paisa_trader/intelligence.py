@@ -275,6 +275,7 @@ def score_next_move(
     *,
     symbol: str | None = None,
     headlines: list[str] | None = None,
+    interval: str | None = None,
 ) -> dict[str, Any]:
     filter_cfg = filter_cfg or FilterConfig()
     last = enriched.iloc[-1]
@@ -291,7 +292,12 @@ def score_next_move(
     score = max(0.0, min(100.0, 50.0 + weighted * 50.0))
     model_signals: dict[str, Any] = {}
     if symbol:
-        model_signals = _model_signals(symbol, enriched, headlines or default_headlines(symbol))
+        model_signals = _model_signals(
+            symbol,
+            enriched,
+            headlines or default_headlines(symbol),
+            interval=interval,
+        )
         score = _blend_ensemble_score(score, model_signals)
     volume_ok = float(last.get("volume", 0) or 0) >= filter_cfg.min_volume
     spread_ok = float(last.get("estimated_spread_bps", 999) or 999) <= filter_cfg.max_spread_bps
@@ -356,11 +362,12 @@ def ai_market_snapshot(
     total_trades: int = 0,
     win_rate: float = 0.0,
     headlines: list[str] | None = None,
+    interval: str | None = None,
 ) -> dict[str, Any]:
     filter_cfg = filter_cfg or FilterConfig()
     last = enriched.iloc[-1]
     depth = estimate_depth(last)
-    signal = score_next_move(enriched, filter_cfg, symbol=symbol, headlines=headlines)
+    signal = score_next_move(enriched, filter_cfg, symbol=symbol, headlines=headlines, interval=interval)
     snapshot = build_market_snapshot(
         symbol=symbol,
         enriched=enriched,
@@ -377,6 +384,7 @@ def ai_market_snapshot(
         headlines=headlines,
         depth=depth,
         signal=signal,
+        interval=interval,
     )
 
     indicator_keys = [
@@ -470,11 +478,16 @@ def build_market_snapshot(
     depth: pd.DataFrame | None = None,
     signal: dict[str, Any] | None = None,
     headlines: list[str] | None = None,
+    interval: str | None = None,
 ) -> MarketSnapshot:
     filter_cfg = filter_cfg or FilterConfig()
     last = enriched.iloc[-1]
     depth = estimate_depth(last) if depth is None else depth
-    signal = score_next_move(enriched, filter_cfg, symbol=symbol, headlines=headlines) if signal is None else signal
+    signal = (
+        score_next_move(enriched, filter_cfg, symbol=symbol, headlines=headlines, interval=interval)
+        if signal is None
+        else signal
+    )
     bid_rows = depth[depth["side"] == "bid"]
     ask_rows = depth[depth["side"] == "ask"]
     best_bid = float(bid_rows["price"].max()) if not bid_rows.empty else float(last["close"])
@@ -485,7 +498,7 @@ def build_market_snapshot(
     imbalance = ((bid_qty - ask_qty) / total_depth) if total_depth else 0.0
     score = (float(signal["score"]) - 50.0) / 50.0
     strategy_signal = "BUY" if strategy_target > 0 else "HOLD"
-    model_signals = signal.get("model_signals") or _model_signals(symbol, enriched, headlines)
+    model_signals = signal.get("model_signals") or _model_signals(symbol, enriched, headlines, interval=interval)
 
     return MarketSnapshot(
         symbol=symbol,
@@ -557,7 +570,13 @@ def build_market_snapshot(
     )
 
 
-def _model_signals(symbol: str, enriched: pd.DataFrame, headlines: list[str] | None) -> dict[str, Any]:
+def _model_signals(
+    symbol: str,
+    enriched: pd.DataFrame,
+    headlines: list[str] | None,
+    *,
+    interval: str | None = None,
+) -> dict[str, Any]:
     ml_signal: dict[str, Any] = {"direction": "NEUTRAL", "confidence": 0.0, "xgb_prob": 0.0, "lgbm_prob": 0.0}
     arima_signal: dict[str, Any] = {"direction": "NEUTRAL", "forecast": None, "confidence": 0.0}
     sentiment_signal: dict[str, Any] = {
@@ -573,13 +592,18 @@ def _model_signals(symbol: str, enriched: pd.DataFrame, headlines: list[str] | N
     if ml_cfg.enabled:
         try:
             from .ml_models import predict as ml_predict
+            from .ml_models_v2 import has_v2_models, predict_v2
 
-            xgb_path = ml_cfg.model_dir / f"{model_symbol}_xgb.pkl"
-            lgbm_path = ml_cfg.model_dir / f"{model_symbol}_lgbm.pkl"
-            if xgb_path.exists() and lgbm_path.exists():
-                ml_signal = ml_predict(_canonical_candles(enriched), model_symbol, model_dir=str(ml_cfg.model_dir))
+            candles = _canonical_candles(enriched)
+            if has_v2_models(model_symbol, ml_cfg.model_dir, interval):
+                ml_signal = predict_v2(candles, model_symbol, ml_cfg.model_dir, interval=interval)
             else:
-                ml_signal = {**ml_signal, "error": "cached model not found; run paisa train-ml"}
+                xgb_path = ml_cfg.model_dir / f"{model_symbol}_xgb.pkl"
+                lgbm_path = ml_cfg.model_dir / f"{model_symbol}_lgbm.pkl"
+                if xgb_path.exists() and lgbm_path.exists():
+                    ml_signal = ml_predict(candles, model_symbol, model_dir=str(ml_cfg.model_dir))
+                else:
+                    ml_signal = {**ml_signal, "error": "cached model not found; run paisa train-ml"}
         except Exception as exc:
             ml_signal = {**ml_signal, "error": str(exc)}
 
@@ -590,9 +614,14 @@ def _model_signals(symbol: str, enriched: pd.DataFrame, headlines: list[str] | N
             and float(ml_signal.get("confidence", 0.0)) < 0.60
         ):
             try:
-                from .arima_model import arima_next_direction
+                from .ml_models_v2 import has_v2_models, load_cached_arima
 
-                arima_signal = arima_next_direction(enriched["close"])
+                if has_v2_models(model_symbol, ml_cfg.model_dir, interval):
+                    arima_signal = load_cached_arima(model_symbol, ml_cfg.model_dir, interval)
+                else:
+                    from .arima_model import arima_next_direction
+
+                    arima_signal = arima_next_direction(enriched["close"])
             except Exception as exc:
                 arima_signal = {**arima_signal, "error": str(exc)}
 

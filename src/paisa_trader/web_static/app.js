@@ -1,380 +1,838 @@
 let state = null;
 let selectedSymbol = null;
+let activePanel = "overview";
+let marketFilter = "";
+let wsConnected = false;
+let pollTimer = null;
 
 const fmt = new Intl.NumberFormat("en-IN", { maximumFractionDigits: 2 });
 const inr = (v) => "₹" + fmt.format(v ?? 0);
-const pct = (v) => `${(v ?? 0).toFixed(2)}%`;
+const signedInr = (v) => `${Number(v) >= 0 ? "+" : "-"}₹${fmt.format(Math.abs(Number(v) || 0))}`;
+const tone = (v) => (Number(v) > 0 ? "pos" : Number(v) < 0 ? "neg" : "muted");
+
+function isWarming() {
+  return !!state?.warming_up;
+}
+
+function hasLiveData() {
+  return state && !state.warming_up && Object.keys(state.symbols || {}).length > 0;
+}
+
+function isLive() {
+  return state?.mode === "live";
+}
+
+function symbols() {
+  return Object.keys(state?.symbols || {});
+}
+
+function symbolState(symbol) {
+  return state?.symbols?.[symbol] || null;
+}
+
+function stats() {
+  return state?.trade_pnl_stats || {};
+}
+
+function capital() {
+  return stats().capital || {};
+}
+
+function applyState(next) {
+  if (!next || typeof next !== "object") return;
+  state = next;
+  try {
+    render();
+  } catch (err) {
+    console.error("dashboard render failed", err);
+    document.getElementById("pageMeta").textContent = "Render error — check browser console";
+  }
+  if (hasLiveData() && pollTimer) {
+    clearInterval(pollTimer);
+    pollTimer = null;
+  }
+}
+
+async function fetchState() {
+  try {
+    const res = await fetch("/api/state", { cache: "no-store" });
+    if (!res.ok) return;
+    applyState(await res.json());
+  } catch (err) {
+    console.warn("state fetch failed", err);
+  }
+}
+
+function startPolling() {
+  if (pollTimer) return;
+  pollTimer = setInterval(() => {
+    if (!hasLiveData()) fetchState();
+  }, 2000);
+}
 
 function connect() {
   const proto = location.protocol === "https:" ? "wss" : "ws";
   const ws = new WebSocket(`${proto}://${location.host}/ws`);
-  ws.onopen = () => setConnection("connected", "ok");
+  ws.onopen = () => {
+    wsConnected = true;
+    setConnection("connected");
+    fetchState();
+    startPolling();
+  };
   ws.onclose = () => {
-    setConnection("reconnecting", "warn");
+    wsConnected = false;
+    setConnection("reconnecting");
+    startPolling();
     setTimeout(connect, 1500);
   };
-  ws.onerror = () => setConnection("error", "bad");
+  ws.onerror = () => {
+    wsConnected = false;
+    setConnection("error");
+    startPolling();
+  };
   ws.onmessage = (event) => {
-    state = JSON.parse(event.data);
-    render();
+    try {
+      applyState(JSON.parse(event.data));
+    } catch (err) {
+      console.error("websocket payload parse failed", err);
+    }
   };
 }
 
-function setConnection(text, cls) {
-  const el = document.getElementById("connection");
-  el.textContent = text;
-  el.className = `pill ${cls}`;
+function setConnection(status) {
+  const labels = {
+    connected: "connected",
+    reconnecting: "reconnecting",
+    error: "error",
+  };
+  const text = labels[status] || status;
+  document.getElementById("sbConnection").textContent = text;
+  const badge = document.getElementById("connBadge");
+  badge.className = "badge " + (status === "connected" ? "live" : status === "error" ? "down" : "warn");
+  document.getElementById("connLabel").textContent = status === "connected" ? "Live" : text;
 }
 
 async function control(action) {
   await fetch(`/api/control/${action}`, { method: "POST" });
 }
 
+function setPanel(panel) {
+  activePanel = panel;
+  document.querySelectorAll(".nav-item[data-nav]").forEach((el) => {
+    el.classList.toggle("active", el.dataset.nav === panel);
+  });
+  document.querySelectorAll(".panel-view").forEach((el) => {
+    el.classList.toggle("active", el.id === `panel-${panel}`);
+  });
+}
+
 function render() {
   if (!state) return;
-  const isLive = state.mode === "live";
-  document.body.classList.toggle("live-mode", isLive);
-  document.querySelectorAll(".live-only").forEach((el) => el.classList.toggle("hidden", !isLive));
-  document.getElementById("modeLabel").textContent = isLive ? "Live paper trading" : "Autonomous intraday replay";
-  document.getElementById("pageTitle").textContent = isLive
-    ? "Live Upstox market paper trading"
-    : "Streaming historical market as live paper environment";
-  document.getElementById("progressMetric").classList.toggle("hidden", isLive);
 
-  const symbols = Object.keys(state.symbols);
-  if (!selectedSymbol || !state.symbols[selectedSymbol]) selectedSymbol = symbols[0];
+  const live = isLive();
+  document.body.classList.toggle("live-mode", live);
 
-  if (isLive) {
-    const refresh = state.last_quote_refresh ? new Date(state.last_quote_refresh).toLocaleString() : "pending";
-    document.getElementById("clock").textContent = `Live quote refresh ${refresh} · poll every ${state.config.poll_seconds}s · strategy on ${state.config.trade_symbols.join(", ")}`;
-    document.getElementById("marketStatus").textContent = state.market_status || "unknown";
-    document.getElementById("universeCount").textContent = String(state.universe_count || 0);
-    renderMarketScreener();
-    renderTradeCalls();
-  } else {
-    document.getElementById("clock").textContent = `Replay update ${new Date(state.generated_at).toLocaleString()} · ${state.config.interval} bars from ${state.config.period}`;
-    const sym = state.symbols[selectedSymbol];
-    const progress = sym ? ((sym.cursor + 1) / Math.max(1, sym.total_bars)) * 100 : 0;
-    document.getElementById("progressPct").textContent = `${progress.toFixed(1)}%`;
+  const syms = symbols();
+  if (!selectedSymbol || !state.symbols[selectedSymbol]) {
+    selectedSymbol = syms[0] || null;
   }
-  const running = document.getElementById("runningPill");
-  running.textContent = state.running ? "running" : "paused";
-  running.className = `pill ${state.running ? "ok" : "warn"}`;
 
-  document.getElementById("equity").textContent = inr(state.portfolio.equity);
-  document.getElementById("cash").textContent = inr(state.portfolio.cash);
-  document.getElementById("returnPct").textContent = pct(state.portfolio.return_pct);
-  const fills = state.portfolio.fills || [];
-  document.getElementById("tradeCount").textContent = fills.length;
-  document.getElementById("totalCosts").textContent = inr(fills.reduce((sum, f) => sum + (f.costs || 0), 0));
-
-  renderConfig();
-  renderSymbolSelect(symbols);
-  renderChart(state.symbols[selectedSymbol]);
-  renderEquityChart();
-  renderSignal(state.symbols[selectedSymbol]);
-  renderPositions(symbols);
-  renderIndicators(state.symbols[selectedSymbol]);
-  renderDepth(state.symbols[selectedSymbol]);
+  renderHeader(live);
+  renderSidebar(live, syms);
+  renderMetrics();
+  renderActiveCall();
+  renderDayStats();
+  renderSignal();
+  renderPositions(syms);
+  renderIndicators();
+  renderTradeCalls();
+  renderLogs();
   renderFills();
-  renderCapitalAndTrades();
+  renderLedger();
+  renderMarketScreener(live);
+  drawPriceChart();
+  drawEquityChart();
 }
 
-function renderConfig() {
-  const list = document.getElementById("configList");
-  const isLive = state.mode === "live";
-  const entries = isLive
-    ? {
-        Mode: "live",
-        "Trade watchlist": (state.config.trade_symbols || state.config.symbols || []).join(", "),
-        Strategy: state.config.strategy || "live-ensemble",
-        Execution: state.execution_policy || "live_ltp_only",
-        "Feature data": state.feature_data_policy || "cached for models",
-        Period: state.config.period,
-        Interval: state.config.interval,
-        Poll: `${state.config.poll_seconds}s`,
-        Intelligence: state.config.use_intelligence_filter ? "on" : "off",
-      }
-    : {
-        Symbols: state.config.symbols.join(", "),
-        Strategy: state.config.strategy,
-        Period: state.config.period,
-        Interval: state.config.interval,
-        Speed: `${state.config.tick_seconds}s/bar`,
-        Loop: state.config.loop ? "on" : "off",
-        Intelligence: state.config.use_intelligence_filter ? "on" : "off",
+function renderHeader(live) {
+  const cfg = state.config || {};
+  const running = !!state.running;
+
+  document.getElementById("pageTitle").textContent = live
+    ? "Live NSE paper trading"
+    : "Intraday replay paper trading";
+
+  if (isWarming()) {
+    document.getElementById("pageMeta").textContent =
+      "Loading models and market snapshot — first load can take up to a minute…";
+  } else if (live) {
+    const refresh = state.last_quote_refresh
+      ? new Date(state.last_quote_refresh).toLocaleString("en-IN")
+      : "pending";
+    const watch = (cfg.trade_symbols || cfg.symbols || []).join(", ");
+    document.getElementById("pageMeta").textContent =
+      `Delayed Upstox quotes · execution at LTP only · ${cfg.strategy || "live-ensemble"} · poll ${cfg.poll_seconds}s · ${watch}`;
+    document.getElementById("sbMarket").textContent =
+      state.market_status === "open" ? "Open" : "Closed";
+  } else {
+    const sym = symbolState(selectedSymbol);
+    const progress = sym ? ((sym.cursor + 1) / Math.max(1, sym.total_bars)) * 100 : 0;
+    document.getElementById("pageMeta").textContent =
+      `Replay ${new Date(state.generated_at).toLocaleString("en-IN")} · ${cfg.interval} bars · ${cfg.period} · ${progress.toFixed(1)}% · ${cfg.strategy}`;
+    document.getElementById("sbMarket").textContent = running ? "Replaying" : "Paused";
+  }
+
+  document.getElementById("sbMode").textContent = live ? "Live paper" : "Replay";
+  document.getElementById("sbSubtitle").textContent = live ? "Live paper terminal" : "Replay terminal";
+  document.getElementById("sbUpdated").textContent = new Date(state.generated_at).toLocaleTimeString("en-IN", {
+    hour12: false,
+  });
+
+  const runningBadge = document.getElementById("runningBadge");
+  runningBadge.className = "badge " + (running ? "up" : "warn");
+  document.getElementById("runningLabel").textContent = running ? "Running" : "Paused";
+
+  const pauseBtn = document.getElementById("pauseBtn");
+  pauseBtn.textContent = running ? "Pause" : "Resume";
+
+  document.getElementById("footerNote").textContent = live
+    ? "Paisa terminal · delayed Upstox quotes · paper fills at LTP · no live orders"
+    : "Paisa terminal · historical replay · fills at next-bar open · no live orders";
+}
+
+function renderSidebar(live, syms) {
+  const watchlist = document.getElementById("watchlistNav");
+  watchlist.innerHTML = syms
+    .map((s) => {
+      const row = symbolState(s);
+      const ltp = row?.live_ltp ?? row?.close ?? 0;
+      const active = s === selectedSymbol ? " active" : "";
+      return `<button type="button" class="nav-item${active}" data-symbol="${escapeHtml(s)}"><span>${escapeHtml(s)}</span><span class="mono muted" style="font-size:11px">${fmt.format(ltp)}</span></button>`;
+    })
+    .join("");
+}
+
+function renderMetrics() {
+  const portfolio = state.portfolio || {};
+  const cap = capital();
+  const initial = portfolio.initial_cash || 0;
+  const equity = portfolio.equity || 0;
+  const fills = portfolio.fills || [];
+  const costs = fills.reduce((sum, f) => sum + Number(f.costs || 0), 0);
+  const returnPct = portfolio.return_pct ?? 0;
+  const realized = cap.realized_pnl_inr ?? stats().portfolio?.realized_pnl_inr ?? 0;
+  const unrealized = cap.unrealized_pnl_inr ?? stats().portfolio?.unrealized_pnl_inr ?? 0;
+
+  document.getElementById("mEquity").textContent = inr(equity);
+  document.getElementById("mEquityDelta").textContent = `${signedInr(equity - initial)} since start`;
+  document.getElementById("mCash").textContent = inr(portfolio.cash);
+  const retEl = document.getElementById("mReturn");
+  retEl.textContent = `${returnPct >= 0 ? "+" : ""}${Number(returnPct).toFixed(2)}%`;
+  retEl.className = "value mono " + tone(returnPct);
+
+  const realEl = document.getElementById("mRealized");
+  realEl.textContent = signedInr(realized);
+  realEl.className = "value mono " + tone(realized);
+
+  const unrealEl = document.getElementById("mUnrealized");
+  unrealEl.textContent = signedInr(unrealized);
+  unrealEl.className = "value mono " + tone(unrealized);
+
+  document.getElementById("mTrades").textContent = String(stats().overall?.closed_trades ?? fills.length);
+  document.getElementById("mTradesDelta").textContent = `Costs ${inr(costs)}`;
+}
+
+function pickActiveCall() {
+  const preferred = selectedSymbol || symbols()[0];
+  const candidates = preferred ? [preferred, ...symbols().filter((s) => s !== preferred)] : symbols();
+
+  for (const symbol of candidates) {
+    const row = symbolState(symbol);
+    const openCall = state.open_trade_calls?.[symbol] || row?.open_trade_call;
+    if (openCall && (openCall.status === "OPEN" || openCall.quantity > 0)) {
+      return { symbol, call: openCall, source: "open" };
+    }
+  }
+
+  for (const symbol of candidates) {
+    const signalCall = symbolState(symbol)?.signal_trade_call;
+    if (signalCall && signalCall.status === "SIGNAL") {
+      return { symbol, call: signalCall, source: "signal" };
+    }
+  }
+
+  const recentCalls = (state.trade_calls || []).slice().reverse();
+  for (const symbol of candidates) {
+    const match = recentCalls.find(
+      (call) => call.symbol === symbol && (call.status === "SIGNAL" || call.status === "OPEN")
+    );
+    if (match) {
+      return { symbol, call: match, source: "history" };
+    }
+  }
+
+  for (const symbol of candidates) {
+    const row = symbolState(symbol);
+    if (row?.position > 0) {
+      const openPos = stats().open_positions?.[symbol];
+      return {
+        symbol,
+        call: {
+          symbol,
+          stock_name: symbol,
+          segment: "NSE_EQ",
+          call: "BUY",
+          status: "OPEN",
+          entry_inr: openPos?.avg_entry_inr ?? row.close ?? row.live_ltp ?? 0,
+          stop_loss_inr: 0,
+          target_inr: 0,
+          quantity: row.position,
+        },
+        source: "position",
       };
-  list.innerHTML = Object.entries(entries).map(([k, v]) => `<div><dt>${k}</dt><dd>${v}</dd></div>`).join("");
+    }
+  }
+  return null;
 }
 
-let marketFilter = "";
+function extrapolateTargets(entry, stop, target, callSide = "BUY") {
+  const side = String(callSide || "BUY").toUpperCase();
+  const isBearish = side === "SELL" || side === "AVOID" || (target && entry && target < entry);
+  if (isBearish) {
+    const risk = Math.max(stop - entry, 0);
+    if (!risk || !target) {
+      return [target || null, null, null];
+    }
+    const reward = entry - target;
+    return [target, entry - reward * 1.5, entry - reward * 2.0];
+  }
+  const risk = Math.max(entry - stop, 0);
+  if (!risk || !target) {
+    return [target || null, null, null];
+  }
+  const reward = target - entry;
+  return [target, entry + reward * 1.5, entry + reward * 2.0];
+}
 
-function renderMarketScreener() {
+function renderActiveCall() {
+  const picked = pickActiveCall();
+  const section = document.getElementById("activeCallSection");
+  const focusSymbol = selectedSymbol || "--";
+
+  if (!picked) {
+    const row = symbolState(selectedSymbol);
+    const sig = row?.next_move;
+    const waiting =
+      sig?.action && sig.action !== "no_trade"
+        ? `Prediction: ${String(sig.action).replaceAll("_", " ")} · waiting for levels`
+        : "No active trade call · monitoring watchlist";
+    document.getElementById("acSymbol").textContent = focusSymbol;
+    document.getElementById("acSubtitle").textContent = waiting;
+    document.getElementById("acCallBadge").innerHTML = `<span class="dot"></span>--`;
+    document.getElementById("acCallBadge").className = "badge";
+    document.getElementById("acStatusBadge").textContent = "IDLE";
+    ["acEntry", "acStop", "acQty", "acT1", "acT2", "acT3", "acQtyInline", "acLtp", "acPnl", "acPnlPct"].forEach((id) => {
+      document.getElementById(id).textContent = "--";
+    });
+    section.classList.toggle("hidden", false);
+    return;
+  }
+
+  const { symbol, call, source } = picked;
+  const row = symbolState(symbol) || {};
+  const ltp = row.live_ltp ?? row.close ?? call.entry_inr;
+  const stop = call.trailing_sl_inr || call.stop_loss_inr || 0;
+  const callLabel = call.call || "BUY";
+  const [t1, t2, t3] = extrapolateTargets(call.entry_inr, stop, call.target_inr, callLabel);
+  const isBullish = callLabel === "BUY";
+  const isBearish = callLabel === "SELL" || callLabel === "AVOID";
+  const statusLabel =
+    call.status === "SIGNAL" && source === "signal"
+      ? "SIGNAL"
+      : call.status || (source === "signal" ? "SIGNAL" : "OPEN");
+  const reasonHint = (call.signal_reasons || []).slice(0, 2).join(" · ");
+
+  document.getElementById("acSymbol").textContent = call.symbol || symbol;
+  document.getElementById("acSubtitle").textContent = [call.stock_name || symbol, call.segment || "NSE_EQ", reasonHint]
+    .filter(Boolean)
+    .join(" · ");
+  document.getElementById("acCallBadge").innerHTML = `<span class="dot"></span>${callLabel}`;
+  document.getElementById("acCallBadge").className = "badge " + (isBullish ? "up" : isBearish ? "down" : "");
+  document.getElementById("acStatusBadge").textContent = statusLabel;
+  document.getElementById("acEntry").textContent = inr(call.entry_inr);
+  document.getElementById("acStop").textContent = stop ? inr(stop) : "--";
+  document.getElementById("acQty").textContent = String(call.quantity || row.position || 0);
+  document.getElementById("acT1").textContent = t1 ? inr(t1) : "--";
+  document.getElementById("acT2").textContent = t2 ? inr(t2) : "--";
+  document.getElementById("acT3").textContent = t3 ? inr(t3) : "--";
+  document.getElementById("acQtyInline").textContent = String(call.quantity || row.position || 0);
+  document.getElementById("acLtp").textContent = inr(ltp);
+
+  const qty = Number(call.quantity || row.position || 0);
+  const side = isBullish ? 1 : isBearish ? -1 : 1;
+  const openPos = stats().open_positions?.[symbol];
+  const hasOpenPnl = qty > 0 && (call.status === "OPEN" || source === "open" || source === "position");
+  const pnl = hasOpenPnl ? (openPos?.unrealized_pnl_inr ?? (ltp - call.entry_inr) * qty * side) : null;
+  const pnlPct =
+    hasOpenPnl && call.entry_inr ? ((ltp - call.entry_inr) / call.entry_inr) * 100 * side : null;
+
+  const pnlEl = document.getElementById("acPnl");
+  if (pnl == null) {
+    pnlEl.textContent = statusLabel === "SIGNAL" ? "Preview" : "--";
+    pnlEl.className = "amt muted";
+  } else {
+    pnlEl.textContent = signedInr(pnl);
+    pnlEl.className = "amt " + tone(pnl);
+  }
+  const pctEl = document.getElementById("acPnlPct");
+  if (pnlPct == null) {
+    pctEl.textContent = statusLabel === "SIGNAL" ? (callLabel === "AVOID" ? "Bearish" : "Actionable") : "--";
+    pctEl.className = "pct muted";
+  } else {
+    pctEl.textContent = `${pnlPct >= 0 ? "+" : ""}${pnlPct.toFixed(2)}%`;
+    pctEl.className = "pct " + tone(pnlPct);
+  }
+  section.classList.remove("hidden");
+}
+
+function todayRoundTrips() {
+  const todayKey = new Date().toLocaleDateString("en-CA");
+  return (stats().round_trips || []).filter((trip) => {
+    const exitKey = new Date(trip.exit_time).toLocaleDateString("en-CA");
+    return exitKey === todayKey;
+  });
+}
+
+function renderDayStats() {
+  const trips = todayRoundTrips();
+  const pnl = trips.reduce((sum, t) => sum + Number(t.net_pnl_inr || 0), 0);
+  const wins = trips.filter((t) => Number(t.net_pnl_inr) > 0).length;
+  const total = trips.length;
+
+  for (const id of ["dayPnl", "dayPnlAlt"]) {
+    const el = document.getElementById(id);
+    el.textContent = total ? signedInr(pnl) : signedInr(0);
+    el.className = "v " + tone(pnl);
+  }
+  const winText = total ? `${wins}/${total} · ${Math.round((wins / total) * 100)}%` : "--";
+  document.getElementById("dayWinRate").textContent = winText;
+  document.getElementById("dayWinRateAlt").textContent = winText;
+}
+
+function renderSignal() {
+  const row = symbolState(selectedSymbol);
+  const sig = row?.next_move || {
+    score: 0,
+    action: "no_trade",
+    direction: "neutral",
+    confidence: 0,
+    reasons: ["Waiting for data…"],
+  };
+
+  document.getElementById("sigScore").textContent = Number(sig.score || 0).toFixed(1);
+  const actionEl = document.getElementById("sigAction");
+  actionEl.textContent = String(sig.action || "no_trade").replaceAll("_", " ");
+  const bullish = sig.action === "paper_long_candidate";
+  const bearish = sig.action === "avoid_long_or_exit";
+  actionEl.className = "badge " + (bullish ? "up" : bearish ? "down" : "");
+  document.getElementById("sigDir").textContent = String(sig.direction || "neutral").toUpperCase();
+  document.getElementById("sigConf").textContent = `Confidence ${(Number(sig.confidence || 0) * 100).toFixed(0)}%`;
+
+  const parts = [];
+  if (sig.reasons?.length) parts.push("<b>Why:</b> " + sig.reasons.join(" · "));
+  if (sig.disqualifiers?.length) parts.push("<b>Blocked:</b> " + sig.disqualifiers.join(" · "));
+  if (sig.active_regime) parts.push("<b>Regime:</b> " + sig.active_regime);
+  document.getElementById("sigReasons").innerHTML = parts.join("<br>") || "No signal yet.";
+}
+
+function renderPositions(syms) {
+  const rows = syms
+    .filter((s) => {
+      const row = symbolState(s);
+      return row?.position > 0;
+    })
+    .map((s) => positionRow(s))
+    .join("");
+
+  const empty = `<tr><td colspan="5" class="empty">No open positions</td></tr>`;
+  document.getElementById("positionsBody").innerHTML = rows || empty;
+
+  const altRows = syms
+    .filter((s) => symbolState(s)?.position > 0)
+    .map((s) => positionRow(s, true))
+    .join("");
+  document.getElementById("positionsBodyAlt").innerHTML = altRows || `<tr><td colspan="6" class="empty">No open positions</td></tr>`;
+}
+
+function positionRow(symbol, extended = false) {
+  const row = symbolState(symbol);
+  const openCall = row.open_trade_call || state.open_trade_calls?.[symbol];
+  const ltp = row.live_ltp ?? row.close ?? 0;
+  const stop = openCall ? openCall.trailing_sl_inr || openCall.stop_loss_inr : null;
+  const target = openCall?.target_inr;
+  const unreal = stats().open_positions?.[symbol]?.unrealized_pnl_inr;
+  const extra = extended
+    ? `<td class="num mono ${tone(unreal)}">${unreal == null ? "--" : signedInr(unreal)}</td>`
+    : "";
+  return `<tr>
+    <td>${escapeHtml(symbol)}</td>
+    <td class="num mono">${row.position}</td>
+    <td class="num mono">${fmt.format(ltp)}</td>
+    <td class="num mono neg">${stop != null ? fmt.format(stop) : "--"}</td>
+    <td class="num mono pos">${target != null ? fmt.format(target) : "--"}</td>
+    ${extra}
+  </tr>`;
+}
+
+function renderIndicators() {
+  const row = symbolState(selectedSymbol);
+  const indicators = row?.indicators || {};
+  document.getElementById("indicatorBody").innerHTML = Object.entries(indicators)
+    .map(([k, v]) => {
+      const value = v == null ? "--" : typeof v === "number" ? fmt.format(v) : escapeHtml(String(v));
+      return `<tr><td class="muted">${escapeHtml(k)}</td><td class="num mono">${value}</td></tr>`;
+    })
+    .join("") || `<tr><td colspan="2" class="empty">No indicators yet</td></tr>`;
+}
+
+function tradeCallStatusPill(status) {
+  const key = String(status || "").toLowerCase();
+  if (key.includes("target")) return '<span class="pill-sm hit">TARGET HIT</span>';
+  if (key.includes("sl") || key.includes("trail") || key.includes("stop")) return '<span class="pill-sm stopped">STOPPED</span>';
+  if (key === "open") return '<span class="pill-sm open">OPEN</span>';
+  return `<span class="pill-sm open">${escapeHtml(status || "--")}</span>`;
+}
+
+function renderTradeCallRow(call, extended = false) {
+  const time = call.closed_at || call.opened_at || state.generated_at;
+  const timeStr = time ? new Date(time).toLocaleTimeString("en-IN", { hour12: false }) : "--";
+  const stop = call.stop_loss_inr || call.trailing_sl_inr;
+  if (extended) {
+    return `<tr>
+      <td class="mono muted">${time ? new Date(time).toLocaleString("en-IN") : "--"}</td>
+      <td>${escapeHtml(call.stock_name || call.symbol)}<br><span class="muted" style="font-size:10.5px">${escapeHtml(call.symbol)}</span></td>
+      <td>${escapeHtml(call.segment || "NSE_EQ")}</td>
+      <td><span class="pill-sm ${call.call === "BUY" ? "buy" : "sell"}">${escapeHtml(call.call)}</span></td>
+      <td class="num mono">${fmt.format(call.entry_inr)}</td>
+      <td class="num mono neg">${fmt.format(stop)}</td>
+      <td class="num mono pos">${fmt.format(call.target_inr)}</td>
+      <td class="num mono">${call.exit_inr == null ? "—" : fmt.format(call.exit_inr)}</td>
+      <td>${tradeCallStatusPill(call.status)}</td>
+    </tr>`;
+  }
+  return `<tr>
+    <td class="mono muted">${timeStr}</td>
+    <td>${escapeHtml(call.symbol)}</td>
+    <td><span class="pill-sm ${call.call === "BUY" ? "buy" : "sell"}">${escapeHtml(call.call)}</span></td>
+    <td class="num mono">${fmt.format(call.entry_inr)}</td>
+    <td class="num mono neg">${fmt.format(stop)}</td>
+    <td class="num mono pos">${fmt.format(call.target_inr)}</td>
+    <td>${tradeCallStatusPill(call.status)}</td>
+  </tr>`;
+}
+
+function renderTradeCalls() {
+  const calls = (state.trade_calls || []).slice().reverse();
+  const signalCalls = symbols()
+    .map((symbol) => {
+      const preview = symbolState(symbol)?.signal_trade_call;
+      return preview ? { ...preview, _live_signal: true } : null;
+    })
+    .filter(Boolean);
+  const merged = [...signalCalls, ...calls.filter((call) => !signalCalls.some((sig) => sig.symbol === call.symbol && sig.status === "SIGNAL"))];
+  const empty = `<tr><td colspan="7" class="empty">No trade calls yet</td></tr>`;
+  const emptyAlt = `<tr><td colspan="9" class="empty">No trade calls yet</td></tr>`;
+  document.getElementById("tradeCallsBody").innerHTML = merged.length
+    ? merged.map((c) => renderTradeCallRow(c)).join("")
+    : empty;
+  document.getElementById("tradeCallsBodyAlt").innerHTML = merged.length
+    ? merged.map((c) => renderTradeCallRow(c, true)).join("")
+    : emptyAlt;
+  document.getElementById("tradeCallsNote").textContent = isLive()
+    ? "Entry / stop / target · live LTP execution"
+    : "Replay mode · prediction signals from intelligence pipeline";
+}
+
+function renderLogs() {
+  const events = (state.events || []).slice().reverse();
+  if (!events.length) {
+    document.getElementById("logsScroll").innerHTML = '<div class="empty">No activity yet</div>';
+    return;
+  }
+  document.getElementById("logsScroll").innerHTML = events
+    .map((e) => {
+      const kind = String(e.kind || "info").toLowerCase();
+      const time = new Date(e.time).toLocaleTimeString("en-IN", { hour12: false });
+      const css = kind === "fill" ? "buy" : kind === "trade_call" ? "trade_call" : kind;
+      return `<div class="log-line ${css}"><time>${time}</time><span>${escapeHtml(e.message)}</span></div>`;
+    })
+    .join("");
+}
+
+function renderFills() {
+  const openPos = stats().open_positions || {};
+  const roundTrips = stats().round_trips || [];
+  const rows = [];
+
+  for (const [symbol, pos] of Object.entries(openPos)) {
+    if (String(symbol).startsWith("_")) continue;
+    rows.push({
+      symbol,
+      status: "Open",
+      qty: pos.quantity,
+      price: pos.avg_entry_inr,
+      cost: pos.cost_basis_inr,
+      pnl: pos.unrealized_pnl_inr,
+    });
+  }
+  for (const trip of roundTrips.slice().reverse()) {
+    rows.push({
+      symbol: trip.symbol,
+      status: "Closed",
+      qty: trip.quantity,
+      price: trip.entry_price,
+      cost: trip.entry_price * trip.quantity,
+      pnl: trip.net_pnl_inr,
+    });
+  }
+
+  if (!rows.length) {
+    document.getElementById("fillsBody").innerHTML = `<tr><td colspan="5" class="empty">No executed trades yet</td></tr>`;
+    return;
+  }
+
+  document.getElementById("fillsBody").innerHTML = rows
+    .map(
+      (f) => `<tr>
+      <td>${escapeHtml(f.symbol)}<br><span class="muted" style="font-size:10.5px">NSE_EQ · ${f.status}</span></td>
+      <td class="num mono">${f.qty}</td>
+      <td class="num mono">${fmt.format(f.price)}</td>
+      <td class="num mono muted">${inr(f.cost)}</td>
+      <td class="num mono ${tone(f.pnl)}">${signedInr(f.pnl)}</td>
+    </tr>`
+    )
+    .join("");
+}
+
+function renderLedger() {
+  const ledger = stats().ledger || [];
+  if (!ledger.length) {
+    document.getElementById("ledgerBody").innerHTML = `<tr><td colspan="7" class="empty">No ledger entries yet</td></tr>`;
+    return;
+  }
+  document.getElementById("ledgerBody").innerHTML = ledger
+    .map((entry) => {
+      const pnl =
+        entry.pnl_inr != null
+          ? signedInr(entry.pnl_inr)
+          : entry.capital_inr != null
+            ? inr(entry.capital_inr)
+            : "--";
+      return `<tr>
+        <td class="mono muted">${new Date(entry.timestamp).toLocaleString("en-IN")}</td>
+        <td>${escapeHtml(entry.symbol)}</td>
+        <td><span class="pill-sm ${entry.side === "BUY" ? "buy" : "sell"}">${escapeHtml(entry.side)}</span></td>
+        <td class="num mono">${entry.quantity}</td>
+        <td class="num mono">${fmt.format(entry.price_inr)}</td>
+        <td class="num mono ${tone(entry.pnl_inr)}">${pnl}</td>
+        <td>${escapeHtml(entry.outcome || entry.label || "--")}</td>
+      </tr>`;
+    })
+    .join("");
+}
+
+function renderMarketScreener(live) {
+  if (!live) {
+    document.getElementById("marketBody").innerHTML = `<tr><td colspan="8" class="empty">Market screener is available in live paper mode</td></tr>`;
+    document.getElementById("universeCount").textContent = "0 stocks";
+    return;
+  }
   const rows = state.market_universe || [];
   const query = marketFilter.trim().toLowerCase();
   const filtered = query
     ? rows.filter((row) => `${row.symbol} ${row.name || ""}`.toLowerCase().includes(query))
     : rows;
-  document.getElementById("marketBody").innerHTML = filtered.map((row) => {
-    const tone = row.change_pct > 0 ? "positive" : row.change_pct < 0 ? "negative" : "neutral";
-    return `
-      <tr>
+  document.getElementById("universeCount").textContent = `${state.universe_count || rows.length} stocks`;
+  document.getElementById("marketBody").innerHTML = filtered
+    .map((row) => {
+      const chg = Number(row.change_pct || 0);
+      const chgClass = chg > 0 ? "pos" : chg < 0 ? "neg" : "muted";
+      return `<tr>
         <td><strong>${escapeHtml(row.symbol)}</strong></td>
         <td>${escapeHtml(row.name || "--")}</td>
-        <td>${fmt.format(row.ltp)}</td>
-        <td class="${tone}">${Number(row.change_pct || 0).toFixed(2)}%</td>
-        <td>${fmt.format(row.open)}</td>
-        <td>${fmt.format(row.high)}</td>
-        <td>${fmt.format(row.low)}</td>
-        <td>${fmt.format(row.volume)}</td>
-      </tr>
-    `;
-  }).join("");
+        <td class="num mono">${fmt.format(row.ltp)}</td>
+        <td class="num mono ${chgClass}">${chg.toFixed(2)}%</td>
+        <td class="num mono">${fmt.format(row.open)}</td>
+        <td class="num mono">${fmt.format(row.high)}</td>
+        <td class="num mono">${fmt.format(row.low)}</td>
+        <td class="num mono">${fmt.format(row.volume)}</td>
+      </tr>`;
+    })
+    .join("");
 }
 
-function renderSymbolSelect(symbols) {
+function renderSymbolSelect(syms) {
   const select = document.getElementById("symbolSelect");
-  if (select.dataset.symbols !== symbols.join("|")) {
-    select.innerHTML = symbols.map(s => `<option value="${s}">${s}</option>`).join("");
-    select.dataset.symbols = symbols.join("|");
+  const key = syms.join("|");
+  if (select.dataset.symbols !== key) {
+    select.innerHTML = syms.map((s) => `<option value="${escapeHtml(s)}">${escapeHtml(s)}</option>`).join("");
+    select.dataset.symbols = key;
   }
-  select.value = selectedSymbol;
+  if (selectedSymbol) select.value = selectedSymbol;
 }
 
-function renderEquityChart() {
-  const canvas = document.getElementById("equityChart");
-  const ctx = canvas.getContext("2d");
-  const w = canvas.width;
-  const h = canvas.height;
-  ctx.clearRect(0, 0, w, h);
-  const points = state.portfolio.equity_curve || [];
-  if (points.length < 2) return;
-  const values = points.map(p => p.equity);
-  const min = Math.min(...values);
-  const max = Math.max(...values);
-  const pad = Math.max((max - min) * 0.08, 1);
-  const y = (v) => h - 24 - ((v - min + pad) / (max - min + pad * 2)) * (h - 48);
-  const x = (i) => 40 + (i / Math.max(1, points.length - 1)) * (w - 70);
-  drawLine(ctx, points.map((p, i) => [x(i), y(p.equity)]), "#1769aa", 2.5);
-  const initial = state.portfolio.initial_cash;
-  if (initial) {
-    const yy = y(initial);
-    ctx.strokeStyle = "#aab6c3";
-    ctx.setLineDash([6, 4]);
-    ctx.beginPath(); ctx.moveTo(35, yy); ctx.lineTo(w - 20, yy); ctx.stroke();
-    ctx.setLineDash([]);
-  }
-  ctx.fillStyle = "#657080";
-  ctx.font = "12px system-ui";
-  ctx.fillText("Portfolio paper equity", 42, 18);
+function cssVar(name) {
+  return getComputedStyle(document.documentElement).getPropertyValue(name).trim();
 }
 
-function renderChart(symbolState) {
-  if (!symbolState) return;
+function drawPriceChart() {
+  renderSymbolSelect(symbols());
   const canvas = document.getElementById("priceChart");
   const ctx = canvas.getContext("2d");
   const w = canvas.width;
   const h = canvas.height;
   ctx.clearRect(0, 0, w, h);
-  const candles = symbolState.candles || [];
-  if (candles.length < 2) return;
-  const values = candles.flatMap(c => [c.high, c.low, c.sma_10, c.sma_30].filter(v => v !== null && v !== undefined));
-  const min = Math.min(...values);
-  const max = Math.max(...values);
-  const pad = Math.max((max - min) * 0.08, 1);
-  const y = (v) => h - 24 - ((v - min + pad) / (max - min + pad * 2)) * (h - 48);
-  const x = (i) => 40 + (i / Math.max(1, candles.length - 1)) * (w - 70);
 
-  ctx.strokeStyle = "#dfe4ea";
-  ctx.lineWidth = 1;
-  for (let i = 0; i < 5; i++) {
-    const yy = 20 + i * ((h - 40) / 4);
-    ctx.beginPath(); ctx.moveTo(35, yy); ctx.lineTo(w - 20, yy); ctx.stroke();
+  const row = symbolState(selectedSymbol);
+  const candles = row?.candles || [];
+  if (candles.length < 2) {
+    ctx.fillStyle = cssVar("--muted-foreground");
+    ctx.font = "12px system-ui";
+    ctx.fillText("Waiting for candle data…", 14, 24);
+    return;
   }
 
-  drawLine(ctx, candles.map((c, i) => [x(i), y(c.close)]), "#1769aa", 2);
-  drawLine(ctx, candles.map((c, i) => c.sma_10 == null ? null : [x(i), y(c.sma_10)]), "#177245", 1.5);
-  drawLine(ctx, candles.map((c, i) => c.sma_30 == null ? null : [x(i), y(c.sma_30)]), "#8a5b00", 1.5);
-  ctx.fillStyle = "#657080";
-  ctx.font = "12px system-ui";
-  ctx.fillText(`${selectedSymbol} close / SMA10 / SMA30${symbolState.live_ltp ? ` · live ${fmt.format(symbolState.live_ltp)}` : ""}`, 42, 18);
-  ctx.fillText(max.toFixed(2), 4, 24);
-  ctx.fillText(min.toFixed(2), 4, h - 24);
+  const vals = candles.flatMap((c) => [c.high, c.low, c.sma_10, c.sma_30].filter((v) => v != null));
+  const min = Math.min(...vals);
+  const max = Math.max(...vals);
+  const pad = (max - min) * 0.08 || 1;
+  const y = (v) => h - 22 - ((v - min + pad) / (max - min + pad * 2)) * (h - 40);
+  const x = (i) => 10 + (i / (candles.length - 1)) * (w - 20);
+
+  ctx.strokeStyle = cssVar("--border");
+  ctx.lineWidth = 1;
+  for (let i = 0; i < 4; i++) {
+    const yy = 14 + i * ((h - 30) / 3);
+    ctx.beginPath();
+    ctx.moveTo(6, yy);
+    ctx.lineTo(w - 6, yy);
+    ctx.stroke();
+  }
+
+  line(ctx, candles.map((c, i) => [x(i), y(c.close)]), cssVar("--chart-1"), 2);
+  line(ctx, candles.map((c, i) => (c.sma_10 == null ? null : [x(i), y(c.sma_10)])), cssVar("--chart-3"), 1.4);
+  line(ctx, candles.map((c, i) => (c.sma_30 == null ? null : [x(i), y(c.sma_30)])), cssVar("--chart-5"), 1.4);
+
+  ctx.fillStyle = cssVar("--muted-foreground");
+  ctx.font = "11px 'JetBrains Mono', monospace";
+  const liveNote = row.live_ltp ? ` · LTP ${fmt.format(row.live_ltp)}` : "";
+  ctx.fillText(`${selectedSymbol}${liveNote}`, 8, 12);
+  ctx.fillText(max.toFixed(1), 8, h - 8);
+  ctx.fillText(min.toFixed(1), 8, h - 22);
 }
 
-function drawLine(ctx, points, color, width) {
+function drawEquityChart() {
+  const canvas = document.getElementById("equityChart");
+  const ctx = canvas.getContext("2d");
+  const w = canvas.width;
+  const h = canvas.height;
+  ctx.clearRect(0, 0, w, h);
+
+  const points = state.portfolio?.equity_curve || [];
+  if (points.length < 2) return;
+
+  const values = points.map((p) => p.equity);
+  const min = Math.min(...values);
+  const max = Math.max(...values);
+  const pad = (max - min) * 0.1 || 1;
+  const y = (v) => h - 14 - ((v - min + pad) / (max - min + pad * 2)) * (h - 24);
+  const x = (i) => 6 + (i / (points.length - 1)) * (w - 12);
+
+  line(ctx, points.map((p, i) => [x(i), y(p.equity)]), cssVar("--chart-2"), 2);
+
+  ctx.beginPath();
+  points.forEach((p, i) => {
+    const px = x(i);
+    const py = y(p.equity);
+    if (i === 0) ctx.moveTo(px, py);
+    else ctx.lineTo(px, py);
+  });
+  ctx.lineTo(x(points.length - 1), h - 6);
+  ctx.lineTo(x(0), h - 6);
+  ctx.closePath();
+  ctx.fillStyle = "color-mix(in oklch, " + cssVar("--chart-2") + " 14%, transparent)";
+  ctx.fill();
+}
+
+function line(ctx, points, color, width) {
   ctx.strokeStyle = color;
   ctx.lineWidth = width;
   ctx.beginPath();
   let open = false;
   for (const p of points) {
-    if (!p) { open = false; continue; }
-    if (!open) { ctx.moveTo(p[0], p[1]); open = true; }
-    else ctx.lineTo(p[0], p[1]);
+    if (!p) {
+      open = false;
+      continue;
+    }
+    if (!open) {
+      ctx.moveTo(p[0], p[1]);
+      open = true;
+    } else ctx.lineTo(p[0], p[1]);
   }
   ctx.stroke();
 }
 
-function renderSignal(symbolState) {
-  const sig = symbolState.next_move;
-  const box = document.getElementById("signalBox");
-  box.innerHTML = `
-    <div class="pill ${sig.action === "paper_long_candidate" ? "ok" : sig.action === "avoid_long_or_exit" ? "bad" : "warn"}">${sig.action.replaceAll("_", " ")}</div>
-    <div class="score">${sig.score.toFixed(1)}</div>
-    <div><strong>${sig.direction.toUpperCase()}</strong> · confidence ${(sig.confidence * 100).toFixed(0)}%</div>
-    <div class="reasons">${(sig.reasons || []).join(", ") || "No strong reason yet."}</div>
-    <div class="reasons">${(sig.disqualifiers || []).length ? "Disqualified: " + sig.disqualifiers.join(", ") : sig.paper_trade_candidate ? "Paper-trade candidate" : "No trade under current filters"}</div>
-  `;
-}
-
-function renderTradeCalls() {
-  const body = document.getElementById("tradeCallsBody");
-  if (!body) return;
-  const calls = (state.trade_calls || []).slice().reverse();
-  if (!calls.length) {
-    body.innerHTML = `<tr><td colspan="9" class="ledger-empty">No live trade calls yet.</td></tr>`;
-    return;
-  }
-  body.innerHTML = calls.map((call) => {
-    const time = call.closed_at || call.opened_at || state.generated_at;
-    const tone = call.call === "BUY" ? "buy" : call.status === "TARGET_HIT" ? "ok" : "warn";
-    return `
-      <tr>
-        <td>${time ? new Date(time).toLocaleString() : "--"}</td>
-        <td><strong>${escapeHtml(call.stock_name || call.symbol)}</strong><br><small>${escapeHtml(call.symbol)}</small></td>
-        <td>${escapeHtml(call.segment || "NSE_EQ")}</td>
-        <td><span class="pill ${tone}">${escapeHtml(call.call)}</span></td>
-        <td>${fmt.format(call.entry_inr)}</td>
-        <td>${fmt.format(call.stop_loss_inr || call.trailing_sl_inr)}</td>
-        <td>${fmt.format(call.target_inr)}</td>
-        <td>${call.exit_inr == null ? "—" : fmt.format(call.exit_inr)}</td>
-        <td>${escapeHtml(call.status)}</td>
-      </tr>
-    `;
-  }).join("");
-}
-
-function renderPositions(symbols) {
-  const body = document.getElementById("positionsBody");
-  body.innerHTML = symbols.map(s => {
-    const row = state.symbols[s];
-    const openCall = row.open_trade_call || (state.open_trade_calls || {})[s];
-    const ltp = row.live_ltp ?? row.close;
-    return `<tr>
-      <td>${s}</td>
-      <td>${row.position}</td>
-      <td>${fmt.format(ltp)}</td>
-      <td>${openCall ? fmt.format(openCall.trailing_sl_inr || openCall.stop_loss_inr) : "--"}</td>
-      <td>${openCall ? fmt.format(openCall.target_inr) : "--"}</td>
-    </tr>`;
-  }).join("");
-}
-
-function renderIndicators(symbolState) {
-  const body = document.getElementById("indicatorBody");
-  body.innerHTML = Object.entries(symbolState.indicators).map(([k, v]) => {
-    const value = v === null ? "--" : (typeof v === "number" ? fmt.format(v) : v);
-    return `<tr><th>${k}</th><td>${value}</td></tr>`;
-  }).join("");
-}
-
-function renderDepth(symbolState) {
-  const body = document.getElementById("depthBody");
-  body.innerHTML = (symbolState.depth || []).map(d => `<tr><td>${d.level}</td><td>${d.side}</td><td>${fmt.format(d.price)}</td><td>${fmt.format(d.quantity)}</td></tr>`).join("");
-}
-
-function renderFills() {
-  const body = document.getElementById("fillsBody");
-  body.innerHTML = (state.portfolio.fills || []).slice().reverse().map(f => `
-    <tr><td>${new Date(f.timestamp).toLocaleString()}</td><td>${f.symbol}</td><td>${f.side}</td><td>${f.quantity}</td><td>${fmt.format(f.price)}</td><td>${fmt.format(f.costs)}</td></tr>
-  `).join("");
-}
-
-function signedInr(value) {
-  const amount = Number(value || 0);
-  return `${amount >= 0 ? "+" : "-"}${inr(Math.abs(amount))}`;
-}
-
-function pnlTone(value) {
-  const amount = Number(value || 0);
-  if (amount > 0) return "positive";
-  if (amount < 0) return "negative";
-  return "neutral";
-}
-
-function renderCapitalAndTrades() {
-  const stats = state.trade_pnl_stats || {};
-  const capital = stats.capital || {};
-  const ledger = stats.ledger || [];
-
-  document.getElementById("capitalGrid").innerHTML = `
-    <article><span>Total capital deployed</span><strong>${inr(capital.total_capital_deployed_inr)}</strong><small>All BUY fills</small></article>
-    <article><span>Currently invested</span><strong>${inr(capital.currently_invested_inr)}</strong><small>Open cost basis</small></article>
-    <article><span>Open market value</span><strong>${inr(capital.open_market_value_inr)}</strong><small>Mark-to-market</small></article>
-    <article><span>Realized P&amp;L</span><strong class="${pnlTone(capital.realized_pnl_inr)}">${signedInr(capital.realized_pnl_inr)}</strong><small>Closed round trips</small></article>
-    <article><span>Unrealized P&amp;L</span><strong class="${pnlTone(capital.unrealized_pnl_inr)}">${signedInr(capital.unrealized_pnl_inr)}</strong><small>Open positions</small></article>
-    <article><span>Available cash</span><strong>${inr(state.portfolio.cash)}</strong><small>Paper broker cash</small></article>
-  `;
-
-  const box = document.getElementById("tradeLedger");
-  if (!ledger.length) {
-    box.innerHTML = '<div class="ledger-empty">No executed trades yet.</div>';
-    return;
-  }
-  box.innerHTML = ledger.map((entry) => renderLedgerItem(entry)).join("");
-}
-
-function renderLedgerItem(entry) {
-  const isBuy = entry.side === "BUY";
-  const outcome = entry.outcome || entry.side;
-  const outcomeClass = outcome === "PROFIT" ? "ok" : outcome === "LOSS" ? "bad" : isBuy ? "buy" : "warn";
-  const detail = isBuy
-    ? `<strong>${inr(entry.capital_inr)}</strong> capital deployed`
-    : entry.pnl_inr == null
-      ? `<strong>${inr(entry.proceeds_inr)}</strong> proceeds`
-      : `<strong class="${pnlTone(entry.pnl_inr)}">${signedInr(entry.pnl_inr)}</strong> ${entry.label.toLowerCase()} · ${Number(entry.return_pct || 0).toFixed(2)}%`;
-
-  return `
-    <article class="ledger-item ${isBuy ? "buy" : "sell"}">
-      <div class="ledger-top">
-        <span class="pill ${outcomeClass}">${entry.side}</span>
-        <strong>${escapeHtml(entry.symbol)}</strong>
-        <span class="ledger-qty">${entry.quantity} @ ${fmt.format(entry.price_inr)}</span>
-      </div>
-      <div class="ledger-body">
-        <time>${new Date(entry.timestamp).toLocaleString()}</time>
-        <div>${detail}</div>
-        <small>Costs ${inr(entry.costs_inr)}</small>
-      </div>
-    </article>
-  `;
-}
-
 function escapeHtml(value) {
-  return String(value).replace(/[&<>"']/g, (char) => ({
-    "&": "&amp;",
-    "<": "&lt;",
-    ">": "&gt;",
-    '"': "&quot;",
-    "'": "&#39;",
-  })[char]);
+  return String(value).replace(/[&<>"']/g, (char) =>
+    ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[char]
+  );
 }
 
-document.getElementById("symbolSelect").addEventListener("change", (event) => {
-  selectedSymbol = event.target.value;
+document.querySelectorAll(".nav-item[data-nav]").forEach((btn) => {
+  btn.addEventListener("click", () => setPanel(btn.dataset.nav));
+});
+
+document.getElementById("watchlistNav").addEventListener("click", (event) => {
+  const btn = event.target.closest("[data-symbol]");
+  if (!btn) return;
+  selectedSymbol = btn.dataset.symbol;
+  setPanel("overview");
   render();
 });
-document.getElementById("pauseBtn").addEventListener("click", () => control("pause"));
-document.getElementById("resumeBtn").addEventListener("click", () => control("resume"));
-document.getElementById("resetBtn").addEventListener("click", () => control("reset"));
-document.getElementById("copySnapshot").addEventListener("click", async () => {
-  const res = await fetch("/api/ai-snapshot");
-  const text = JSON.stringify(await res.json(), null, 2);
-  await navigator.clipboard.writeText(text);
+
+document.getElementById("symbolSelect").addEventListener("change", (e) => {
+  selectedSymbol = e.target.value;
+  render();
 });
-document.getElementById("marketSearch")?.addEventListener("input", (event) => {
-  marketFilter = event.target.value;
-  renderMarketScreener();
+
+document.getElementById("pauseBtn").addEventListener("click", async () => {
+  if (!state) return;
+  await control(state.running ? "pause" : "resume");
+});
+
+document.getElementById("resetBtn").addEventListener("click", () => control("reset"));
+
+document.getElementById("snapshotBtn").addEventListener("click", async () => {
+  try {
+    const res = await fetch("/api/ai-snapshot");
+    const text = JSON.stringify(await res.json(), null, 2);
+    await navigator.clipboard.writeText(text);
+    const btn = document.getElementById("snapshotBtn");
+    const prev = btn.textContent;
+    btn.textContent = "Copied!";
+    setTimeout(() => {
+      btn.textContent = prev;
+    }, 1200);
+  } catch (_err) {
+    /* clipboard may be blocked */
+  }
+});
+
+document.getElementById("marketSearch")?.addEventListener("input", (e) => {
+  marketFilter = e.target.value;
+  renderMarketScreener(isLive());
 });
 
 connect();
+fetchState();
+startPolling();

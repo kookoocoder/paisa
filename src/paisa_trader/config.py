@@ -6,6 +6,21 @@ import tomllib
 
 
 PROJECT_ROOT = Path(__file__).resolve().parents[2]
+
+
+def load_project_env() -> None:
+    """Load environment variables from the project-root ``.env`` file."""
+    env_path = PROJECT_ROOT / ".env"
+    if not env_path.exists():
+        return
+    try:
+        from dotenv import load_dotenv
+    except ImportError:
+        return
+    load_dotenv(env_path, override=False)
+
+
+load_project_env()
 DATA_DIR = PROJECT_ROOT / "data"
 RAW_DIR = DATA_DIR / "raw"
 PROCESSED_DIR = DATA_DIR / "processed"
@@ -33,6 +48,8 @@ class DataConfig:
     default_interval: str = "5minute"
     default_period: str = "5d"
     token_env_var: str = "UPSTOX_ANALYTICS_TOKEN"
+    api_key_env: str = "UPSTOX_API_KEY"
+    api_secret_env: str = "UPSTOX_API_SECRET"
 
 
 @dataclass(frozen=True)
@@ -131,6 +148,8 @@ def load_data_config(path: Path | None = None) -> DataConfig:
         default_interval=str(section.get("default_interval", "5minute")),
         default_period=str(section.get("default_period", "5d")),
         token_env_var=str(section.get("token_env_var", "UPSTOX_ANALYTICS_TOKEN")),
+        api_key_env=str(section.get("api_key_env", "UPSTOX_API_KEY")),
+        api_secret_env=str(section.get("api_secret_env", "UPSTOX_API_SECRET")),
     )
 
 

@@ -21,6 +21,54 @@ class RoundTripTrade:
     holding_bars: int | None = None
 
 
+def open_position_entry(fills: list[dict[str, Any]], symbol: str) -> dict[str, Any] | None:
+    """Return average entry and quantity for an open long from fill history.
+
+    Args:
+        fills: Broker fill dicts ordered by timestamp.
+        symbol: Trading symbol to inspect.
+
+    Returns:
+        Dict with ``avg_entry_inr``, ``quantity``, and ``entry_time``, or ``None``.
+
+    Example:
+        ``open_position_entry(fills, "RELIANCE")["avg_entry_inr"]`` returns the VWAP entry.
+    """
+    ordered = sorted(fills, key=lambda item: str(item.get("timestamp", "")))
+    running_qty = 0
+    running_cost = 0.0
+    entry_time: str | None = None
+    for fill in ordered:
+        if str(fill.get("symbol", "")) != symbol:
+            continue
+        side = str(fill.get("side", "")).upper()
+        qty = int(fill.get("quantity", 0) or 0)
+        price = float(fill.get("price", 0.0) or 0.0)
+        if qty <= 0 or price <= 0:
+            continue
+        if side == "BUY":
+            if running_qty == 0:
+                entry_time = str(fill.get("timestamp", ""))
+            running_cost += price * qty
+            running_qty += qty
+            continue
+        if side == "SELL" and running_qty > 0:
+            avg = running_cost / running_qty
+            sold = min(qty, running_qty)
+            running_cost -= avg * sold
+            running_qty -= sold
+            if running_qty == 0:
+                running_cost = 0.0
+                entry_time = None
+    if running_qty <= 0:
+        return None
+    return {
+        "avg_entry_inr": round(running_cost / running_qty, 4),
+        "quantity": running_qty,
+        "entry_time": entry_time,
+    }
+
+
 def trade_pnl_stats(
     fills: list[dict[str, Any]],
     *,

@@ -10,10 +10,11 @@ import pandas as pd
 
 from .broker import SimulatedBroker
 from .config import BrokerConfig
-from .data import CandleRequest, download_candles, load_candles
+from .data import CandleRequest, download_candles, load_candles_cached
 from .intelligence import FilterConfig, ai_market_snapshot, enrich_indicators, estimate_depth, score_next_move
+from .live_trade import prediction_trade_call, synthesize_open_trade_call
 from .strategies import Strategy, build_strategy
-from .trade_stats import trade_pnl_stats
+from .trade_stats import open_position_entry, trade_pnl_stats
 
 
 @dataclass
@@ -49,6 +50,7 @@ class ReplayEngine:
         self._started_at: datetime | None = None
         self._lock = asyncio.Lock()
         self._subscribers: set[asyncio.Queue[str]] = set()
+        self._last_state: dict[str, Any] | None = None
 
     async def prepare(self) -> None:
         if self._provided_candles is None:
@@ -57,7 +59,7 @@ class ReplayEngine:
                 force=self.config.force_refresh,
             )
             candles_by_symbol = {
-                symbol: load_candles(symbol, self.config.period, self.config.interval)
+                symbol: load_candles_cached(symbol, self.config.period, self.config.interval)
                 for symbol in self.config.symbols
             }
         else:
@@ -100,21 +102,21 @@ class ReplayEngine:
             for symbol in self.config.symbols:
                 self._step_symbol(symbol)
             self._record_equity()
-            state = self._state_unlocked()
+        state = await asyncio.to_thread(self._state_unlocked)
         await self._publish_state(state)
 
     async def pause(self) -> None:
         async with self._lock:
             self._running = False
             self._event("system", "Replay paused", {})
-            state = self._state_unlocked()
+        state = await asyncio.to_thread(self._state_unlocked)
         await self._publish_state(state)
 
     async def resume(self) -> None:
         async with self._lock:
             self._running = True
             self._event("system", "Replay resumed", {})
-            state = self._state_unlocked()
+        state = await asyncio.to_thread(self._state_unlocked)
         await self._publish_state(state)
 
     async def reset(self) -> None:
@@ -123,7 +125,7 @@ class ReplayEngine:
             self._running = True
             self._started_at = datetime.now(timezone.utc)
             self._event("system", "Replay reset", {})
-            state = self._state_unlocked()
+        state = await asyncio.to_thread(self._state_unlocked)
         await self._publish_state(state)
 
     def subscribe(self) -> asyncio.Queue[str]:
@@ -134,9 +136,79 @@ class ReplayEngine:
     def unsubscribe(self, queue: asyncio.Queue[str]) -> None:
         self._subscribers.discard(queue)
 
+    def cached_state(self) -> dict[str, Any] | None:
+        """Return the last published dashboard state without recomputing it."""
+        return self._last_state
+
+    def warming_state(self) -> dict[str, Any]:
+        """Fast placeholder state while the first full snapshot is still building."""
+        initial = self.config.broker.initial_cash
+        neutral = {
+            "direction": "neutral",
+            "action": "no_trade",
+            "score": 50.0,
+            "confidence": 0.0,
+            "reasons": ["Warming up models and indicators…"],
+            "disqualifiers": [],
+            "paper_trade_candidate": False,
+        }
+        return {
+            "mode": "replay",
+            "warming_up": True,
+            "running": self._running,
+            "started_at": self._started_at.isoformat() if self._started_at else None,
+            "generated_at": datetime.now(timezone.utc).isoformat(),
+            "config": {
+                "symbols": self.config.symbols,
+                "period": self.config.period,
+                "interval": self.config.interval,
+                "strategy": self.config.strategy,
+                "tick_seconds": self.config.tick_seconds,
+                "loop": self.config.loop,
+                "use_intelligence_filter": self.config.use_intelligence_filter,
+            },
+            "portfolio": {
+                "cash": round(initial, 2),
+                "equity": round(initial, 2),
+                "initial_cash": round(initial, 2),
+                "return_pct": 0.0,
+                "positions": {},
+                "fills": [],
+                "equity_curve": [],
+            },
+            "trade_pnl_stats": {
+                "capital": {
+                    "realized_pnl_inr": 0.0,
+                    "unrealized_pnl_inr": 0.0,
+                },
+                "overall": {"closed_trades": 0},
+                "ledger": [],
+                "round_trips": [],
+                "open_positions": {},
+            },
+            "symbols": {
+                symbol: {
+                    "symbol": symbol,
+                    "cursor": 0,
+                    "total_bars": len(self._signaled.get(symbol, [])),
+                    "position": 0,
+                    "close": round(float(self._latest_prices.get(symbol, 0.0)), 4),
+                    "next_move": neutral,
+                    "indicators": {},
+                    "candles": [],
+                }
+                for symbol in self.config.symbols
+            },
+            "events": list(self._events[-20:]),
+            "ai_snapshot": {"warming_up": True, "symbols": {}},
+        }
+
     async def state(self) -> dict[str, Any]:
-        async with self._lock:
-            return self._state_unlocked()
+        if self._last_state is not None:
+            return self._last_state
+        built = await asyncio.to_thread(self._state_unlocked)
+        self._last_state = built
+        return built
 
     def _step_symbol(self, symbol: str) -> None:
         frame = self._signaled[symbol]
@@ -161,7 +233,12 @@ class ReplayEngine:
         if self.config.use_intelligence_filter and target > previous:
             visible = frame.iloc[: idx + 1]
             enriched = enrich_indicators(visible)
-            signal = score_next_move(enriched, self.config.filters, symbol=symbol)
+            signal = score_next_move(
+                enriched,
+                self.config.filters,
+                symbol=symbol,
+                interval=self.config.interval,
+            )
             if not signal["paper_trade_candidate"]:
                 if target > 0:
                     self._event(
@@ -229,7 +306,12 @@ class ReplayEngine:
         enriched = enrich_indicators(visible)
         last = enriched.iloc[-1]
         target = max(0.0, min(1.0, float(last.get("target_position", 0.0))))
-        next_move = score_next_move(enriched, self.config.filters, symbol=symbol)
+        next_move = score_next_move(
+            enriched,
+            self.config.filters,
+            symbol=symbol,
+            interval=self.config.interval,
+        )
         equity = self.broker.mark_to_market(self._latest_prices)
         snapshot = ai_market_snapshot(
             symbol,
@@ -237,6 +319,7 @@ class ReplayEngine:
             target,
             self.config.filters,
             active_strategy=self.strategy.name,
+            interval=self.config.interval,
             equity=equity,
             cash=self.broker.cash,
             open_positions=[
@@ -248,16 +331,53 @@ class ReplayEngine:
             total_trades=len(self.broker.fills),
         )
         recent_candles = enriched.tail(120)
+        close = round(float(last["close"]), 4)
+        atr_value = float(last.get("atr_14") or 0.0)
+        if pd.isna(atr_value) or atr_value <= 0:
+            atr_value = close * 0.01
+        position = self.broker.position(symbol)
+        fills_payload = [_jsonable(asdict(fill)) for fill in self.broker.fills]
+        open_trade_call = None
+        if position > 0:
+            entry = open_position_entry(fills_payload, symbol)
+            if entry:
+                open_trade_call = synthesize_open_trade_call(
+                    symbol,
+                    "NSE_EQ",
+                    symbol,
+                    entry["avg_entry_inr"],
+                    close,
+                    atr_value,
+                    position,
+                    opened_at=entry.get("entry_time"),
+                ).to_dict()
+        signal_trade_call = None
+        if open_trade_call is None:
+            preview = prediction_trade_call(
+                symbol,
+                "NSE_EQ",
+                symbol,
+                close,
+                atr_value,
+                next_move,
+                equity=equity,
+                max_position_pct=self.config.broker.max_position_pct,
+                open_quantity=position,
+            )
+            if preview is not None:
+                signal_trade_call = preview.to_dict()
         return {
             "symbol": symbol,
             "cursor": idx,
             "total_bars": len(frame),
             "last_bar_time": pd.Timestamp(last["timestamp"]).isoformat(),
-            "close": round(float(last["close"]), 4),
+            "close": close,
             "volume": round(float(last["volume"]), 2),
-            "position": self.broker.position(symbol),
+            "position": position,
             "target_position": target,
             "next_move": next_move,
+            "open_trade_call": open_trade_call,
+            "signal_trade_call": signal_trade_call,
             "indicators": snapshot["indicators"],
             "depth": snapshot["depth_levels"],
             "candles": [
@@ -279,7 +399,9 @@ class ReplayEngine:
         equity = self.broker.mark_to_market(self._latest_prices)
         initial = self.config.broker.initial_cash
         fills = [_jsonable(asdict(fill)) for fill in self.broker.fills]
+        symbol_states = {symbol: self._symbol_state(symbol) for symbol in self.config.symbols}
         return {
+            "mode": "replay",
             "running": self._running,
             "started_at": self._started_at.isoformat() if self._started_at else None,
             "generated_at": datetime.now(timezone.utc).isoformat(),
@@ -307,7 +429,18 @@ class ReplayEngine:
                 latest_prices=self._latest_prices,
                 positions={symbol: qty for symbol, qty in self.broker.positions.items() if qty},
             ),
-            "symbols": {symbol: self._symbol_state(symbol) for symbol in self.config.symbols},
+            "trade_calls": [
+                call
+                for state in symbol_states.values()
+                for call in (state.get("signal_trade_call"), state.get("open_trade_call"))
+                if call
+            ],
+            "open_trade_calls": {
+                symbol: state["open_trade_call"]
+                for symbol, state in symbol_states.items()
+                if state.get("open_trade_call")
+            },
+            "symbols": symbol_states,
             "events": [event for event in self._events[-100:] if event.get("kind") != "filter"],
             "ai_snapshot": {
                 "generated_at": datetime.now(timezone.utc).isoformat(),
@@ -325,11 +458,11 @@ class ReplayEngine:
         }
 
     async def _publish(self) -> None:
-        async with self._lock:
-            state = self._state_unlocked()
+        state = await asyncio.to_thread(self._state_unlocked)
         await self._publish_state(state)
 
     async def _publish_state(self, state: dict[str, Any]) -> None:
+        self._last_state = state
         text = json.dumps(state)
         dead = []
         for queue in self._subscribers:

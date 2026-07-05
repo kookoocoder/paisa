@@ -26,7 +26,9 @@ from .live_trade import (
     build_entry_call,
     build_exit_call,
     evaluate_exit,
+    prediction_trade_call,
     signal_call_preview,
+    synthesize_open_trade_call,
     update_trailing_stop,
 )
 from .trade_stats import trade_pnl_stats
@@ -73,6 +75,7 @@ class LivePaperEngine:
         self._lock = asyncio.Lock()
         self._poll_count = 0
         self._subscribers: set[asyncio.Queue[str]] = set()
+        self._last_state: dict[str, Any] | None = None
 
     async def prepare(self) -> None:
         universe = await asyncio.to_thread(nse_equity_universe)
@@ -237,8 +240,79 @@ class LivePaperEngine:
         self._subscribers.discard(queue)
 
     async def state(self) -> dict[str, Any]:
+        if self._last_state is not None:
+            return self._last_state
         async with self._lock:
-            return self._state_unlocked()
+            built = self._state_unlocked()
+        self._last_state = built
+        return built
+
+    def cached_state(self) -> dict[str, Any] | None:
+        """Return the last published dashboard state without recomputing it."""
+        return self._last_state
+
+    def warming_state(self) -> dict[str, Any]:
+        """Fast placeholder state while the first full snapshot is still building."""
+        initial = self.config.broker.initial_cash
+        neutral = self._neutral_next_move()
+        return {
+            "mode": "live",
+            "warming_up": True,
+            "running": self._running,
+            "started_at": self._started_at.isoformat() if self._started_at else None,
+            "generated_at": datetime.now(timezone.utc).isoformat(),
+            "market_status": self._market_status(),
+            "last_quote_refresh": self._last_quote_refresh.isoformat() if self._last_quote_refresh else None,
+            "quote_error": self._quote_error,
+            "execution_policy": "live_ltp_only",
+            "feature_data_policy": "cached_candles_for_models_only",
+            "config": {
+                "mode": "live",
+                "trade_symbols": self._active_trade_symbols,
+                "period": self.config.period,
+                "interval": self.config.interval,
+                "strategy": "live-ensemble",
+                "poll_seconds": self.config.poll_seconds,
+                "use_intelligence_filter": self.config.use_intelligence_filter,
+                "symbols": self._active_trade_symbols,
+            },
+            "market_universe": self._market_rows[:50],
+            "universe_count": len(self._market_rows),
+            "trade_calls": [],
+            "open_trade_calls": {},
+            "portfolio": {
+                "cash": round(initial, 2),
+                "equity": round(initial, 2),
+                "initial_cash": round(initial, 2),
+                "return_pct": 0.0,
+                "positions": {},
+                "fills": [],
+                "equity_curve": [],
+            },
+            "trade_pnl_stats": {
+                "capital": {
+                    "realized_pnl_inr": 0.0,
+                    "unrealized_pnl_inr": 0.0,
+                },
+                "overall": {"closed_trades": 0},
+                "ledger": [],
+                "round_trips": [],
+                "open_positions": {},
+            },
+            "symbols": {
+                symbol: {
+                    "symbol": symbol,
+                    "live_ltp": round(float(self._latest_prices.get(symbol, 0.0)), 4),
+                    "position": 0,
+                    "next_move": neutral,
+                    "indicators": {},
+                    "candles": [],
+                }
+                for symbol in self._active_trade_symbols
+            },
+            "events": list(self._events[-20:]),
+            "ai_snapshot": {"warming_up": True, "symbols": {}},
+        }
 
     async def _refresh_quotes(self, watchlist_only: bool = False) -> None:
         if watchlist_only:
@@ -507,6 +581,7 @@ class LivePaperEngine:
             recent_fills=[_jsonable(asdict(fill)) for fill in fills],
             total_trades=int(job.get("total_trades", 0)),
             headlines=default_headlines(symbol),
+            interval=self.config.interval,
         )
 
     def _symbol_state(self, symbol: str) -> dict[str, Any]:
@@ -518,6 +593,26 @@ class LivePaperEngine:
         open_call = self._open_calls.get(symbol)
         snapshot = self._latest_ai_snapshots.get(symbol) or self._warming_snapshot(symbol)
         recent_candles = enriched.tail(120)
+        atr_value = self._feature_atr(symbol)
+        meta = self._symbol_metadata(symbol)
+        equity = self.broker.mark_to_market(self._latest_prices)
+        position = self.broker.position(symbol)
+        signal_trade_call = None
+        if open_call is None:
+            preview = prediction_trade_call(
+                meta["symbol"],
+                meta["segment"],
+                meta["stock_name"],
+                live_ltp,
+                atr_value,
+                next_move,
+                equity=equity,
+                max_position_pct=self.config.broker.max_position_pct,
+                risk=self.config.risk,
+                open_quantity=position,
+            )
+            if preview is not None:
+                signal_trade_call = preview.to_dict()
         return {
             "symbol": symbol,
             "live_ltp": round(live_ltp, 4),
@@ -525,8 +620,9 @@ class LivePaperEngine:
             "last_feature_bar_time": pd.Timestamp(feature_frame.iloc[-1]["timestamp"]).isoformat(),
             "quote_timestamp": quote.get("timestamp", ""),
             "execution_source": "live",
-            "position": self.broker.position(symbol),
+            "position": position,
             "open_trade_call": open_call.to_dict() if open_call else None,
+            "signal_trade_call": signal_trade_call,
             "next_move": next_move,
             "indicators": snapshot.get("indicators", {}),
             "depth": snapshot.get("depth_levels", []),
@@ -627,6 +723,7 @@ class LivePaperEngine:
         await self._publish_state(state)
 
     async def _publish_state(self, state: dict[str, Any]) -> None:
+        self._last_state = state
         payload = json.dumps(state, default=str)
         dead: list[asyncio.Queue[str]] = []
         for queue in self._subscribers:

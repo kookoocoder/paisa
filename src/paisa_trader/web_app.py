@@ -21,13 +21,21 @@ def create_app(config: ReplayConfig | None = None) -> FastAPI:
     @asynccontextmanager
     async def lifespan(app: FastAPI):
         await engine.prepare()
-        task = asyncio.create_task(engine.run_forever())
+        task: asyncio.Task[None] | None = None
+        loop = asyncio.get_running_loop()
+
+        def _start_replay() -> None:
+            nonlocal task
+            task = asyncio.create_task(engine.run_forever())
+
+        loop.call_soon(_start_replay)
         try:
             yield
         finally:
-            task.cancel()
-            with suppress(asyncio.CancelledError):
-                await task
+            if task is not None:
+                task.cancel()
+                with suppress(asyncio.CancelledError):
+                    await task
 
     app = FastAPI(title="Paisa Intraday Replay", lifespan=lifespan)
     app.state.engine = engine
@@ -63,7 +71,11 @@ def create_app(config: ReplayConfig | None = None) -> FastAPI:
         await websocket.accept()
         queue = engine.subscribe()
         try:
-            await websocket.send_json(await engine.state())
+            cached = engine.cached_state()
+            if cached is not None:
+                await websocket.send_json(cached)
+            else:
+                await websocket.send_json(engine.warming_state())
             while True:
                 text = await queue.get()
                 await websocket.send_text(text)

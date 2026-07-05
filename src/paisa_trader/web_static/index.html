@@ -1,169 +1,286 @@
 <!doctype html>
-<html lang="en">
-  <head>
-    <meta charset="utf-8" />
-    <meta name="viewport" content="width=device-width, initial-scale=1" />
-    <title>Paisa Intraday Replay</title>
-    <link rel="stylesheet" href="/static/styles.css" />
-  </head>
-  <body>
-    <aside class="sidebar">
-      <div class="brand">
-        <div class="mark">PT</div>
-        <div>
-          <h1>Paisa Trader</h1>
-          <p id="modeLabel">Autonomous intraday replay</p>
-        </div>
-      </div>
-      <div class="panel compact">
-        <div class="label">Connection</div>
-        <div id="connection" class="pill warn">connecting</div>
-      </div>
-      <div class="panel controls">
-        <button id="pauseBtn">Pause</button>
-        <button id="resumeBtn">Resume</button>
-        <button id="resetBtn">Reset</button>
-      </div>
-      <div class="panel">
-        <h2>Run Config</h2>
-        <dl id="configList"></dl>
-      </div>
-      <div class="panel">
-        <h2>AI Snapshot</h2>
-        <a class="button-link" href="/api/ai-snapshot" target="_blank">Open JSON</a>
-        <button id="copySnapshot">Copy JSON</button>
-      </div>
-    </aside>
+<html lang="en" class="dark">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>Paisa · Trading Terminal</title>
+<link rel="stylesheet" href="/static/styles.css" />
+</head>
+<body>
 
-    <main>
-      <section class="topbar">
-        <div>
-          <h2 id="pageTitle">Streaming historical market as live paper environment</h2>
-          <p id="clock">Waiting for replay...</p>
+<div class="shell">
+  <aside class="sidebar">
+    <div class="brand">
+      <div class="mark">PT</div>
+      <div>
+        <div class="name">Paisa</div>
+        <div class="sub" id="sbSubtitle">Paper trading terminal</div>
+      </div>
+    </div>
+
+    <div class="nav-group">
+      <div class="nav-label">Workspace</div>
+      <button type="button" class="nav-item active" data-nav="overview"><span>Overview</span><span class="dot"></span></button>
+      <button type="button" class="nav-item" data-nav="positions"><span>Positions</span></button>
+      <button type="button" class="nav-item" data-nav="trade-calls"><span>Trade calls</span></button>
+      <button type="button" class="nav-item" data-nav="ledger"><span>Ledger</span></button>
+      <button type="button" class="nav-item live-only" data-nav="screener"><span>Screener</span></button>
+    </div>
+
+    <div class="nav-group">
+      <div class="nav-label">Watchlist</div>
+      <div id="watchlistNav"></div>
+    </div>
+
+    <div class="sb-status">
+      <div class="row"><span>Connection</span><strong id="sbConnection">connecting</strong></div>
+      <div class="row"><span>Mode</span><strong id="sbMode">--</strong></div>
+      <div class="row"><span>Market</span><strong id="sbMarket">--</strong></div>
+      <div class="row"><span>Updated</span><strong id="sbUpdated" class="mono">--:--:--</strong></div>
+    </div>
+  </aside>
+
+  <main>
+    <div class="topbar">
+      <div>
+        <h1 id="pageTitle">Paisa trading terminal</h1>
+        <div class="meta" id="pageMeta">Connecting to backend…</div>
+      </div>
+      <div class="actions">
+        <span class="badge live" id="connBadge"><span class="dot"></span><span id="connLabel">Live</span></span>
+        <span class="badge" id="runningBadge"><span class="dot"></span><span id="runningLabel">--</span></span>
+        <button type="button" class="btn" id="pauseBtn">Pause</button>
+        <button type="button" class="btn" id="resetBtn">Reset</button>
+        <button type="button" class="btn primary" id="snapshotBtn">Copy snapshot</button>
+      </div>
+    </div>
+
+    <section class="metric-strip">
+      <div class="metric"><span class="label">Equity</span><span class="value mono" id="mEquity">--</span><span class="delta" id="mEquityDelta">--</span></div>
+      <div class="metric"><span class="label">Cash</span><span class="value mono" id="mCash">--</span><span class="delta">Available</span></div>
+      <div class="metric"><span class="label">Return</span><span class="value mono" id="mReturn">--</span><span class="delta">Since inception</span></div>
+      <div class="metric"><span class="label">Realized P&amp;L</span><span class="value mono" id="mRealized">--</span><span class="delta">Closed trades</span></div>
+      <div class="metric"><span class="label">Unrealized P&amp;L</span><span class="value mono" id="mUnrealized">--</span><span class="delta">Open positions</span></div>
+      <div class="metric"><span class="label">Trades</span><span class="value mono" id="mTrades">--</span><span class="delta" id="mTradesDelta">Costs --</span></div>
+    </section>
+
+    <div id="panel-overview" class="panel-view active">
+      <section class="active-call" id="activeCallSection">
+        <div class="ac-head">
+          <div class="ac-stock">
+            <span id="acSymbol">--</span>
+            <span class="sub" id="acSubtitle">No active trade call</span>
+          </div>
+          <div class="ac-badges">
+            <span class="badge up" id="acCallBadge"><span class="dot"></span>--</span>
+            <span class="badge" id="acStatusBadge">IDLE</span>
+          </div>
         </div>
-        <div class="top-actions">
-          <span id="runningPill" class="pill">unknown</span>
+        <div class="ac-fields">
+          <div class="ac-field entry"><div class="k">Entry</div><div class="v" id="acEntry">--</div></div>
+          <div class="ac-field sl"><div class="k">Stop loss</div><div class="v" id="acStop">--</div></div>
+          <div class="ac-field"><div class="k">Quantity</div><div class="v" id="acQty">--</div></div>
+        </div>
+        <div class="ac-fields" style="margin-bottom:0">
+          <div class="ac-field target"><div class="k">Target 1</div><div class="v" id="acT1">--</div></div>
+          <div class="ac-field target"><div class="k">Target 2</div><div class="v" id="acT2">--</div></div>
+          <div class="ac-field target"><div class="k">Target 3</div><div class="v" id="acT3">--</div></div>
+        </div>
+        <div class="ac-pnl">
+          <div class="desc">Open P&amp;L · <strong id="acQtyInline">--</strong> qty @ entry · LTP <strong id="acLtp">--</strong></div>
+          <div class="figs">
+            <div class="amt" id="acPnl">--</div>
+            <div class="pct" id="acPnlPct">--</div>
+          </div>
         </div>
       </section>
 
-      <section class="metrics">
-        <div class="metric"><span>Equity</span><strong id="equity">--</strong></div>
-        <div class="metric"><span>Cash</span><strong id="cash">--</strong></div>
-        <div class="metric"><span>Return</span><strong id="returnPct">--</strong></div>
-        <div class="metric"><span>Trades</span><strong id="tradeCount">--</strong></div>
-        <div class="metric"><span>Costs</span><strong id="totalCosts">--</strong></div>
-        <div class="metric" id="progressMetric"><span>Replay Progress</span><strong id="progressPct">--</strong></div>
-        <div class="metric live-only hidden"><span>Market Status</span><strong id="marketStatus">--</strong></div>
-        <div class="metric live-only hidden"><span>NSE Stocks</span><strong id="universeCount">--</strong></div>
-      </section>
-
-      <section class="card wide live-only hidden" id="marketScreener">
-        <div class="card-head">
-          <h3>Live NSE Market</h3>
-          <input id="marketSearch" type="search" placeholder="Search symbol or company..." />
+      <section class="day-pnl">
+        <div class="day-pnl-card">
+          <span class="k">Total P&amp;L today</span>
+          <span class="v" id="dayPnl">--</span>
         </div>
-        <p class="note" id="marketNote">Delayed Upstox quotes for all NSE equities. Paper strategy runs on the trade watchlist only.</p>
-        <div class="screener-wrap">
-          <table>
-            <thead>
-              <tr>
-                <th>Symbol</th>
-                <th>Name</th>
-                <th>LTP</th>
-                <th>Change %</th>
-                <th>Open</th>
-                <th>High</th>
-                <th>Low</th>
-                <th>Volume</th>
-              </tr>
-            </thead>
-            <tbody id="marketBody"></tbody>
-          </table>
-        </div>
-      </section>
-
-      <section class="card wide live-only hidden" id="tradeCallsPanel">
-        <h3>Live Trade Calls</h3>
-        <p class="note">Executions use live Upstox LTP only. Cached candles feed models/indicators. Each call shows entry, SL, target, and exit.</p>
-        <div class="trade-calls-wrap">
-          <table>
-            <thead>
-              <tr>
-                <th>Time</th>
-                <th>Stock</th>
-                <th>Segment</th>
-                <th>Call</th>
-                <th>Entry</th>
-                <th>SL</th>
-                <th>Target</th>
-                <th>Exit</th>
-                <th>Status</th>
-              </tr>
-            </thead>
-            <tbody id="tradeCallsBody"></tbody>
-          </table>
+        <div class="day-pnl-card">
+          <span class="k">Win rate today</span>
+          <span class="v" id="dayWinRate">--</span>
         </div>
       </section>
 
       <section class="grid">
-        <article class="card wide">
-          <div class="card-head">
-            <h3>Price And Algo State</h3>
-            <select id="symbolSelect"></select>
+        <div class="col">
+          <div class="card">
+            <div class="card-head">
+              <h2>Price · SMA10 · SMA30</h2>
+              <select id="symbolSelect"></select>
+            </div>
+            <div class="card-body">
+              <canvas id="priceChart" width="900" height="300"></canvas>
+            </div>
           </div>
-          <canvas id="priceChart" width="900" height="320"></canvas>
-        </article>
 
-        <article class="card wide">
-          <h3>Paper Equity Curve</h3>
-          <canvas id="equityChart" width="900" height="220"></canvas>
-        </article>
+          <div class="card">
+            <div class="card-head">
+              <h2>Trade calls</h2>
+              <span class="note" id="tradeCallsNote">Entry / stop / target · live execution</span>
+            </div>
+            <div class="card-body tight scroll-320">
+              <table>
+                <thead><tr><th>Time</th><th>Symbol</th><th>Call</th><th class="num">Entry</th><th class="num">Stop</th><th class="num">Target</th><th>Status</th></tr></thead>
+                <tbody id="tradeCallsBody"></tbody>
+              </table>
+            </div>
+          </div>
 
-        <article class="card">
-          <h3>Next Move</h3>
-          <div id="signalBox" class="signal"></div>
-        </article>
+          <div class="card">
+            <div class="card-head">
+              <h2>Logs</h2>
+              <span class="note">Strategy activity, most recent first</span>
+            </div>
+            <div class="card-body scroll-320" id="logsScroll"></div>
+          </div>
 
-        <article class="card">
-          <h3>Paper Positions</h3>
-          <table>
-            <thead><tr><th>Symbol</th><th>Qty</th><th>Live LTP</th><th>SL</th><th>Target</th></tr></thead>
-            <tbody id="positionsBody"></tbody>
-          </table>
-        </article>
+          <div class="card">
+            <div class="card-head">
+              <h2>Executed trades</h2>
+              <span class="note">Open and closed paper positions with running P&amp;L</span>
+            </div>
+            <div class="card-body tight scroll-320">
+              <table>
+                <thead><tr><th>Symbol</th><th class="num">Qty</th><th class="num">Price</th><th class="num">Total cost</th><th class="num">P&amp;L</th></tr></thead>
+                <tbody id="fillsBody"></tbody>
+              </table>
+            </div>
+          </div>
+        </div>
 
-        <article class="card wide">
-          <h3>Capital &amp; Trades</h3>
-          <p class="note">Executed paper trades only. Blocked signals are hidden.</p>
-          <div class="capital-grid" id="capitalGrid"></div>
-          <div id="tradeLedger" class="trade-ledger"></div>
-        </article>
+        <div class="col">
+          <div class="card">
+            <div class="card-head"><h2>Next move</h2></div>
+            <div class="card-body">
+              <div class="signal-row">
+                <div class="signal-score" id="sigScore">--</div>
+                <div class="signal-meta">
+                  <span class="badge up" id="sigAction">--</span>
+                  <span class="dir" id="sigDir">--</span>
+                  <span class="conf" id="sigConf">--</span>
+                </div>
+              </div>
+              <div class="reasons" id="sigReasons">--</div>
+            </div>
+          </div>
 
-        <article class="card">
-          <h3>Indicators</h3>
-          <table>
-            <tbody id="indicatorBody"></tbody>
-          </table>
-        </article>
+          <div class="card">
+            <div class="card-head"><h2>Equity curve</h2></div>
+            <div class="card-body">
+              <canvas id="equityChart" width="500" height="150"></canvas>
+            </div>
+          </div>
 
-        <article class="card">
-          <h3>Estimated Depth</h3>
-          <p class="note">Synthetic from candles. Not exchange DOM.</p>
-          <table>
-            <thead><tr><th>L</th><th>Side</th><th>Price</th><th>Qty</th></tr></thead>
-            <tbody id="depthBody"></tbody>
-          </table>
-        </article>
+          <div class="card">
+            <div class="card-head"><h2>Open positions</h2></div>
+            <div class="card-body tight">
+              <table>
+                <thead><tr><th>Symbol</th><th class="num">Qty</th><th class="num">LTP</th><th class="num">Stop</th><th class="num">Target</th></tr></thead>
+                <tbody id="positionsBody"></tbody>
+              </table>
+            </div>
+          </div>
 
-        <article class="card wide">
-          <h3>Recent Paper Fills</h3>
-          <table>
-            <thead><tr><th>Time</th><th>Symbol</th><th>Side</th><th>Qty</th><th>Price</th><th>Costs</th></tr></thead>
-            <tbody id="fillsBody"></tbody>
-          </table>
-        </article>
+          <div class="card">
+            <div class="card-head"><h2>Indicators</h2></div>
+            <div class="card-body tight">
+              <table><tbody id="indicatorBody"></tbody></table>
+            </div>
+          </div>
+        </div>
       </section>
-    </main>
-    <script src="/static/app.js"></script>
-  </body>
+    </div>
+
+    <div id="panel-positions" class="panel-view">
+      <div class="card">
+        <div class="card-head"><h2>Open positions</h2></div>
+        <div class="card-body tight">
+          <table>
+            <thead><tr><th>Symbol</th><th class="num">Qty</th><th class="num">LTP</th><th class="num">Stop</th><th class="num">Target</th><th class="num">Unrealized</th></tr></thead>
+            <tbody id="positionsBodyAlt"></tbody>
+          </table>
+        </div>
+      </div>
+    </div>
+
+    <div id="panel-trade-calls" class="panel-view">
+      <div class="card">
+        <div class="card-head">
+          <h2>Trade calls</h2>
+          <span class="note">Full history of systematic calls</span>
+        </div>
+        <div class="card-body tight scroll-420">
+          <table>
+            <thead>
+              <tr>
+                <th>Time</th><th>Stock</th><th>Segment</th><th>Call</th>
+                <th class="num">Entry</th><th class="num">Stop</th><th class="num">Target</th>
+                <th class="num">Exit</th><th>Status</th>
+              </tr>
+            </thead>
+            <tbody id="tradeCallsBodyAlt"></tbody>
+          </table>
+        </div>
+      </div>
+    </div>
+
+    <div id="panel-ledger" class="panel-view">
+      <section class="day-pnl">
+        <div class="day-pnl-card">
+          <span class="k">Total P&amp;L today</span>
+          <span class="v" id="dayPnlAlt">--</span>
+        </div>
+        <div class="day-pnl-card">
+          <span class="k">Win rate today</span>
+          <span class="v" id="dayWinRateAlt">--</span>
+        </div>
+      </section>
+      <div class="card">
+        <div class="card-head"><h2>Trade ledger</h2></div>
+        <div class="card-body tight scroll-420">
+          <table>
+            <thead><tr><th>Time</th><th>Symbol</th><th>Side</th><th class="num">Qty</th><th class="num">Price</th><th class="num">P&amp;L</th><th>Outcome</th></tr></thead>
+            <tbody id="ledgerBody"></tbody>
+          </table>
+        </div>
+      </div>
+    </div>
+
+    <div id="panel-screener" class="panel-view">
+      <div class="card">
+        <div class="card-head">
+          <h2>Live NSE market</h2>
+          <span class="note" id="screenerNote">Delayed Upstox quotes · paper strategy runs on watchlist only</span>
+        </div>
+        <div class="card-body">
+          <div class="screener-toolbar">
+            <input id="marketSearch" type="search" placeholder="Search symbol or company…" />
+            <span class="muted" id="universeCount">0 stocks</span>
+          </div>
+          <div class="scroll-420">
+            <table>
+              <thead>
+                <tr>
+                  <th>Symbol</th><th>Name</th><th class="num">LTP</th><th class="num">Change %</th>
+                  <th class="num">Open</th><th class="num">High</th><th class="num">Low</th><th class="num">Volume</th>
+                </tr>
+              </thead>
+              <tbody id="marketBody"></tbody>
+            </table>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <div class="footer-note" id="footerNote">Paisa terminal · paper trading only · no live orders are placed</div>
+  </main>
+</div>
+
+<script src="/static/app.js"></script>
+</body>
 </html>
