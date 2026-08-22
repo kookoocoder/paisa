@@ -41,6 +41,68 @@ It uses:
 
 This project does **not** place real orders. It is for research, paper trading, and building the control system before any broker account/API is connected.
 
+## Prerequisites
+
+| Requirement | Version | Purpose |
+|-------------|---------|---------|
+| Python | 3.11+ | Core runtime |
+| pip / venv | latest | Package install |
+| Upstox Developer app | — | Read-only market data token |
+| .NET SDK | 10+ (optional) | StockSharp paper harness replay |
+
+Optional for extended features:
+
+| Package | Install | Purpose |
+|---------|---------|---------|
+| Streamlit | `pip install -e ".[dashboard]"` | Research dashboard (`paisa dashboard`) |
+| transformers + torch | `pip install transformers torch accelerate` | FinBERT sentiment |
+| LM Studio / Ollama | local install | AI harness LLM provider |
+
+## Setup
+
+### 1. Clone and install
+
+```bash
+git clone https://github.com/kookoocoder/paisa.git
+cd paisa
+python3 -m venv .venv
+source .venv/bin/activate   # Windows: .venv\Scripts\activate
+pip install -e ".[dev,dashboard]"
+```
+
+### 2. Configure secrets
+
+Copy the example env file and add your Upstox token:
+
+```bash
+cp .env.example .env
+# Edit .env — never commit this file
+```
+
+Required variable:
+
+```bash
+export UPSTOX_ANALYTICS_TOKEN="your-upstox-analytics-token"
+```
+
+Get the token from [Upstox Developer](https://upstox.com/developer/apps) → your app → **Analytics Token** (read-only market data).
+
+Optional for cloud LLM providers:
+
+```bash
+export ANTHROPIC_API_KEY="..."   # paisa.toml model_provider = "claude"
+export OPENAI_API_KEY="..."      # paisa.toml model_provider = "openai"
+```
+
+Runtime defaults live in `paisa.toml` (AI provider, ML gates, sentiment). See [docs/PAISA_MASTER.md](docs/PAISA_MASTER.md) for every config key.
+
+### 3. Verify install
+
+```bash
+paisa symbols
+pytest -q
+```
+
 ## Quick Start
 
 ```bash
