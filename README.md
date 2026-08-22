@@ -1,5 +1,7 @@
 # Paisa Trader
 
+[![Python CI](https://github.com/kookoocoder/paisa/actions/workflows/python.yml/badge.svg)](https://github.com/kookoocoder/paisa/actions/workflows/python.yml)
+
 No-demat research harness for Indian market experiments.
 
 **Repository:** [github.com/kookoocoder/paisa](https://github.com/kookoocoder/paisa)
@@ -61,6 +63,16 @@ Optional for extended features:
 ## Setup
 
 ### 1. Clone and install
+
+Option A — automated script:
+
+```bash
+git clone https://github.com/kookoocoder/paisa.git
+cd paisa
+chmod +x scripts/setup.sh && ./scripts/setup.sh
+```
+
+Option B — manual:
 
 ```bash
 git clone https://github.com/kookoocoder/paisa.git
@@ -308,6 +320,7 @@ paisa/
 | Document | Purpose |
 |----------|---------|
 | [README.md](README.md) | Quick start, setup, CLI overview (this file) |
+| [CONTRIBUTING.md](CONTRIBUTING.md) | Developer setup, invariants, PR checklist |
 | [docs/PAISA_MASTER.md](docs/PAISA_MASTER.md) | Single source of truth — architecture, modules, limits |
 | [PROJECT_STATUS.md](PROJECT_STATUS.md) | Current stage, stack, and roadmap snapshot |
 | [docs/quant_source_mapping.md](docs/quant_source_mapping.md) | Quant concepts mapped to modules |
