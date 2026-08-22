@@ -1,7 +1,8 @@
 # Paisa Trader — Master Reference
 
 **Document date:** 22 June 2026  
-**Package version:** 0.2.0 (`pyproject.toml`; `__init__.py` still says 0.1.0 — see [Known inconsistencies](#known-inconsistencies))  
+**Repository:** [github.com/kookoocoder/paisa](https://github.com/kookoocoder/paisa)  
+**Package version:** 0.2.0  
 **Audience:** Developers, operators, and AI agents working on this repo  
 **Purpose:** Single source of truth for what Paisa is, how it works, why it works, why it might not, what it looks like, how to configure and run it, and what guardrails apply.
 
@@ -798,7 +799,7 @@ Verified with .NET SDK 10.0.301.
 1. Complete AI backtest runs; review calibration + trade gate thresholds
 2. Beat `ma-cross` baseline on out-of-sample windows before adding complexity
 3. Wire FinBERT to live news headlines (currently on-demand, not streamed)
-4. Add `.env.example`; resolve version mismatch in `__init__.py`
+4. Add `.env.example`; resolve remaining fill-timing path differences
 
 ### Medium term
 
@@ -824,7 +825,6 @@ See `automated_intraday_india_plan.md`:
 
 | Issue | Detail |
 |-------|--------|
-| **Version mismatch** | `pyproject.toml` = 0.2.0; `src/paisa_trader/__init__.py` = 0.1.0 |
 | **Fill timing variance** | Design rule: next-bar open. **Actual:** backtest/replay fill at same-bar open when signal uses same-bar close; AI router fills at bar close (`snapshot.close`); live fills at live LTP; backtest final flatten uses last bar close |
 | **Port collision** | `paisa web` and `paisa live` both default to port 8080 |
 | **Confidence defaults** | Code default 0.65 vs `paisa.toml` 0.55 — TOML wins when loaded |
@@ -841,7 +841,8 @@ See `automated_intraday_india_plan.md`:
 
 | Document | Purpose |
 |----------|---------|
-| `README.md` | User-facing quick start |
+| `README.md` | User-facing quick start and setup |
+| `CONTRIBUTING.md` | Developer invariants and PR checklist |
 | `PROJECT_STATUS.md` | Architecture snapshot (June 2026) |
 | `paisa.toml` | Runtime config |
 | `docs/quant_source_mapping.md` | Maps quant concepts (Chan, TA) to modules |
