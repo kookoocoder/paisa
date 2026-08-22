@@ -2,6 +2,35 @@
 
 No-demat research harness for Indian market experiments.
 
+**Repository:** [github.com/kookoocoder/paisa](https://github.com/kookoocoder/paisa)
+
+## Ideation
+
+Most trading tools assume you already have a demat account, live order APIs, and US-style data feeds. Paisa starts earlier: **prove the idea in paper** before capital, compliance, or broker wiring.
+
+The core question Paisa tries to answer:
+
+> Can a rule-based, ML-assisted, or LLM-gated strategy beat simple baselines **after India-specific costs** on real NSE symbols?
+
+Design principles:
+
+1. **Baselines first** — `buy-hold`, `ma-cross`, and `mean-reversion` must work before trusting ML or AI overlays.
+2. **India-first realism** — STT, GST, stamp duty, spread, and slippage on every simulated fill.
+3. **Long-only, paper-only** — no demat, no real orders, no shorting; bearish signals exit or block longs.
+4. **Layered signals** — indicators → regime-aware intelligence → optional XGB/LGBM + FinBERT → optional LLM harness.
+5. **Honest data** — Upstox REST for candles/quotes; depth is synthetic and labeled as such.
+6. **Observable decisions** — every signal exposes active regime, factor weights, and gate status.
+
+What success looks like at this stage:
+
+- Out-of-sample paper P&amp;L beats `ma-cross` after costs.
+- Calibration and hit-rate metrics are stable across symbols.
+- Shadow/cron reports run reliably without manual intervention.
+
+What this is **not** (yet): live broker execution, licensed tick data, SEBI algo compliance, or production kill switches. See [docs/PAISA_MASTER.md](docs/PAISA_MASTER.md) for the full architecture and roadmap.
+
+## What it uses
+
 It uses:
 
 - Upstox read-only tokens for broker-backed historical candles and current market quote snapshots.
