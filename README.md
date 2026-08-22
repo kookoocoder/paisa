@@ -286,22 +286,66 @@ This workspace has been verified with .NET SDK 10.0.301.
 ## Project Layout
 
 ```text
-src/paisa_trader/
-  backtest.py
-  broker.py
-  bridge.py
-  cli.py
-  config.py
-  dashboard_app.py
-  data.py
-  indicators.py
-  nse.py
-  report.py
-  shadow.py
-  strategies.py
-tests/
-data/
-reports/
+paisa/
+├── src/paisa_trader/           # Main Python package
+│   ├── ai_harness/             # LLM decision pipeline
+│   ├── web_static/             # Rule + live replay dashboard (port 8080)
+│   └── static/ai_dashboard/    # AI replay dashboard (port 8082)
+├── tests/                      # pytest suite (17 modules)
+├── docs/
+│   └── PAISA_MASTER.md         # Full architecture reference
+├── StockSharp/Samples/11_PaisaPaperHarness/  # .NET bridge consumer
+├── paisa.toml                  # Runtime config (AI, ML, sentiment)
+├── pyproject.toml              # Package metadata
+├── PROJECT_STATUS.md           # Stage and technology snapshot
+├── data/processed/             # Cached candles (gitignored, regenerated)
+├── reports/                    # Backtest, shadow, AI outputs (gitignored)
+└── models/                     # Trained XGB/LGBM pickles (gitignored)
+```
+
+## Documentation
+
+| Document | Purpose |
+|----------|---------|
+| [README.md](README.md) | Quick start, setup, CLI overview (this file) |
+| [docs/PAISA_MASTER.md](docs/PAISA_MASTER.md) | Single source of truth — architecture, modules, limits |
+| [PROJECT_STATUS.md](PROJECT_STATUS.md) | Current stage, stack, and roadmap snapshot |
+| [docs/quant_source_mapping.md](docs/quant_source_mapping.md) | Quant concepts mapped to modules |
+| [automated_intraday_india_plan.md](automated_intraday_india_plan.md) | Long-term India intraday roadmap |
+
+## Dashboards
+
+| Command | URL | Purpose |
+|---------|-----|---------|
+| `paisa dashboard` | http://localhost:8501 | Streamlit research UI — manual refresh, indicators, AI snapshots |
+| `paisa web` | http://localhost:8080 | Rule intraday replay — autonomous bar streaming over WebSocket |
+| `paisa live` | http://localhost:8080 | Live Upstox paper trading — full NSE screener + ATR trade calls |
+| `paisa ai-web` | http://localhost:8082 | AI harness replay — LLM decisions, calibration, WaveTrail chart |
+
+Note: `paisa web` and `paisa live` both default to port 8080 — use `--port` to run both.
+
+## AI and ML
+
+Train per-symbol direction classifiers:
+
+```bash
+paisa train-ml --symbols RELIANCE TCS INFY --period 60d --interval 5minute
+```
+
+Run batch AI backtest (requires local LM Studio or cloud API key):
+
+```bash
+paisa ai-backtest --symbols RELIANCE TCS INFY
+paisa ai-report
+```
+
+Configure provider in `paisa.toml`:
+
+```toml
+[ai_harness]
+model_provider = "lmstudio"   # mock | lmstudio | local | claude | openai
+local_url = "http://127.0.0.1:1234"
+decision_min_confidence = 0.55
 ```
 
 ## Next Step
