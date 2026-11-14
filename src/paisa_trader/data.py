@@ -18,6 +18,7 @@ from .config import PROCESSED_DIR, RAW_DIR, ensure_dirs
 
 
 UPSTOX_BASE_URL = "https://api.upstox.com/v2"
+UPSTOX_V3_BASE_URL = "https://api.upstox.com/v3"
 UPSTOX_INSTRUMENTS_URL = (
     "https://assets.upstox.com/market-quote/instruments/exchange/complete.json.gz"
 )
@@ -285,9 +286,10 @@ def _fetch_upstox_candles(
     instrument_key = resolve_instrument_key(symbol)
     upstox_interval = _normalize_interval(interval)
     encoded_key = quote(instrument_key, safe="")
+    unit, step = _v3_interval_parts(upstox_interval)
     url = (
-        f"{UPSTOX_BASE_URL}/historical-candle/"
-        f"{encoded_key}/{upstox_interval}/{to_date}/{from_date}"
+        f"{UPSTOX_V3_BASE_URL}/historical-candle/"
+        f"{encoded_key}/{unit}/{step}/{to_date}/{from_date}"
     )
     response = requests.get(url, headers=upstox_headers(), timeout=30)
     response.raise_for_status()
@@ -587,6 +589,25 @@ def _normalize_interval(interval: str) -> str:
             "1minute, 5minute, 15minute, 30minute, 60minute, 1day."
         )
     return UPSTOX_INTERVALS[normalized]
+
+
+def _v3_interval_parts(upstox_interval: str) -> tuple[str, str]:
+    """Split a normalized interval into Upstox v3 ``(unit, step)`` path parts.
+
+    Args:
+        upstox_interval: Normalized interval such as ``5minute`` or ``1day``.
+
+    Returns:
+        Tuple of v3 unit (``minutes``/``days``) and numeric step as a string.
+
+    Example:
+        >>> _v3_interval_parts("5minute")
+        ('minutes', '5')
+    """
+    match = re.fullmatch(r"(\d+)(minute|day)", upstox_interval)
+    if not match:
+        raise ValueError(f"Cannot map interval {upstox_interval!r} to Upstox v3.")
+    return ("minutes" if match.group(2) == "minute" else "days"), match.group(1)
 
 
 def _date_range(from_date: str | None, to_date: str | None, period: str) -> tuple[str, str]:
