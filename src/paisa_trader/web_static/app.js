@@ -540,9 +540,13 @@ function renderSimpleCall() {
   const el = document.getElementById("scCard");
   if (!el) return;
   const sc = buildSimpleCall();
+  document.getElementById("activeCallSection")?.style.setProperty("display", "none");
   if (!sc) {
+    const warming = symbols().some((s) => /warming/i.test((symbolState(s)?.next_move?.reasons || []).join(" ")));
     el.className = "sc-card";
-    el.innerHTML = `<div class="sc-empty">No call right now. The model is watching ${symbols().length} stocks; a card appears here as soon as there is something to do.</div>`;
+    el.innerHTML = warming
+      ? `<div class="sc-empty">Model is analysing ${symbols().length} stocks (takes about a minute after start)…</div>`
+      : `<div class="sc-empty">No call right now. The model is watching ${symbols().length} stocks; a card appears here as soon as there is something to do.</div>`;
     return;
   }
   const tone = sc.side === "BUY" ? "buy" : "sell";

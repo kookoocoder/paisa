@@ -37,6 +37,13 @@ def create_app(config: LivePaperConfig | None = None) -> FastAPI:
     app.state.engine = engine
     app.mount("/static", StaticFiles(directory=static_dir), name="static")
 
+    @app.middleware("http")
+    async def no_cache_static(request, call_next):
+        response = await call_next(request)
+        if request.url.path == "/" or request.url.path.startswith("/static"):
+            response.headers["Cache-Control"] = "no-store"
+        return response
+
     @app.get("/")
     async def index():
         return FileResponse(static_dir / "index.html")
