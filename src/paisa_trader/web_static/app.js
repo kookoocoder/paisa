@@ -140,6 +140,7 @@ function render() {
   renderHeader(live);
   renderSidebar(live, syms);
   renderMetrics();
+  renderSimpleCall();
   renderActiveCall();
   renderDayStats();
   renderSignal();
@@ -393,6 +394,186 @@ function renderActiveCall() {
     pctEl.className = "pct " + tone(pnlPct);
   }
   section.classList.remove("hidden");
+}
+
+const SC_SETTINGS_KEY = "paisa.simpleCall.settings";
+
+function simpleCallSettings() {
+  const capital = Number(document.getElementById("scCapital")?.value) || 0;
+  const riskPct = Number(document.getElementById("scRisk")?.value) || 0;
+  const trail = document.getElementById("scTrail")?.value || "step";
+  return { capital, riskPct, trail };
+}
+
+function initSimpleCallSettings() {
+  try {
+    const saved = JSON.parse(localStorage.getItem(SC_SETTINGS_KEY) || "{}");
+    if (saved.capital) document.getElementById("scCapital").value = saved.capital;
+    if (saved.riskPct) document.getElementById("scRisk").value = saved.riskPct;
+    if (saved.trail) document.getElementById("scTrail").value = saved.trail;
+  } catch {
+    /* ignore corrupt settings */
+  }
+  ["scCapital", "scRisk", "scTrail"].forEach((id) => {
+    document.getElementById(id)?.addEventListener("change", () => {
+      localStorage.setItem(SC_SETTINGS_KEY, JSON.stringify(simpleCallSettings()));
+      render();
+    });
+  });
+}
+
+function sizeShares(entry, stop, { capital, riskPct }) {
+  if (!(entry > 0) || !(capital > 0)) return 0;
+  const affordable = Math.floor(capital / entry);
+  const riskPerShare = entry - stop;
+  if (!(riskPerShare > 0) || !(riskPct > 0)) return affordable;
+  return Math.max(0, Math.min(affordable, Math.floor((capital * riskPct) / 100 / riskPerShare)));
+}
+
+function trailPlanLines(mode, entry, stop, targets, row) {
+  const [t1, t2, t3] = targets;
+  if (mode === "none") {
+    return [`Keep the stop-loss fixed at ${inr(stop)} until it is hit or a target is reached.`];
+  }
+  if (mode === "atr") {
+    const gap = (row.atr || 0) * (row.trail_atr_mult || 1);
+    return [
+      `Keep your stop-loss about ${inr(gap)} below the highest price reached since you bought.`,
+      t1 ? `Example: if the price touches ${inr(t1)}, raise the stop-loss to ${inr(t1 - gap)}.` : null,
+      "Only ever move the stop-loss up, never down.",
+    ].filter(Boolean);
+  }
+  return [
+    t1 ? `When the price reaches Target 1 (${inr(t1)}), move your stop-loss up to your buy price ${inr(entry)}. Now you cannot lose on this trade.` : null,
+    t2 && t1 ? `When it reaches Target 2 (${inr(t2)}), move your stop-loss up to ${inr(t1)}.` : null,
+    t3 ? `Sell everything at Target 3 (${inr(t3)}), or when your stop-loss is hit.` : null,
+  ].filter(Boolean);
+}
+
+function buildSimpleCall() {
+  const picked = pickActiveCall();
+  if (!picked) return null;
+  const { symbol, call, source } = picked;
+  const row = symbolState(symbol) || {};
+  const settings = simpleCallSettings();
+  const side = String(call.call || "BUY").toUpperCase();
+  const isOpen = call.status === "OPEN" || source === "open" || source === "position";
+  const entry = Number(call.entry_inr) || 0;
+  const stop = Number(call.trailing_sl_inr || call.stop_loss_inr) || 0;
+  const targets = side === "BUY" ? extrapolateTargets(entry, stop, call.target_inr, "BUY") : [null, null, null];
+  const shares = side === "BUY" ? sizeShares(entry, stop, settings) : 0;
+  const ltp = row.live_ltp || row.last_close || entry;
+  const marketClosed = state.market_status !== "open";
+  const priceNote =
+    call.price_source === "last_close" || marketClosed
+      ? `Market is closed. Levels use the last closing price ${inr(row.last_close || entry)}. Check again after 9:15 AM before acting.`
+      : `Based on live price ${inr(ltp)}.`;
+  return {
+    symbol: call.symbol || symbol,
+    name: call.stock_name || row.stock_name || symbol,
+    isin: row.isin || "",
+    exchange: row.exchange || "NSE",
+    side,
+    isOpen,
+    entry,
+    stop,
+    targets,
+    shares,
+    ltp,
+    settings,
+    priceNote,
+    confidence: row.next_move?.confidence,
+    reasons: (call.signal_reasons || []).slice(0, 3),
+    trailLines: side === "BUY" ? trailPlanLines(settings.trail, entry, stop, targets, row) : [],
+  };
+}
+
+function simpleCallHeadline(sc) {
+  if (sc.side === "BUY") return sc.isOpen ? `HOLD ${sc.symbol}` : `BUY ${sc.symbol}`;
+  if (sc.side === "SELL") return `SELL / EXIT ${sc.symbol}`;
+  return `DON'T BUY ${sc.symbol} NOW`;
+}
+
+function simpleCallSteps(sc) {
+  if (sc.side === "BUY" && !sc.isOpen) {
+    return [
+      `Open your broker app (Zerodha, Groww, Upstox, etc.) and search <b>${escapeHtml(sc.symbol)}</b>. Pick the <b>NSE</b> one named "${escapeHtml(sc.name)}".`,
+      `Tap <b>BUY</b>, choose <b>Limit</b> order, price <b>${inr(sc.entry)}</b>, quantity <b>${sc.shares}</b>.`,
+      `Right after it is bought, place a <b>SELL</b> order of type <b>SL-M</b> (stop-loss market) with trigger price <b>${inr(sc.stop)}</b>, quantity <b>${sc.shares}</b>. This protects you automatically.`,
+      `Follow the trailing plan below to take profit.`,
+    ];
+  }
+  if (sc.side === "BUY") {
+    return [
+      `You should already hold ${escapeHtml(sc.symbol)}. Keep your stop-loss order at <b>${inr(sc.stop)}</b>.`,
+      `Follow the trailing plan below.`,
+    ];
+  }
+  if (sc.side === "SELL") {
+    return [
+      `If you hold ${escapeHtml(sc.symbol)}, open your broker app and <b>SELL</b> all your shares at market price (about ${inr(sc.ltp)}).`,
+      `Cancel any pending stop-loss order for it afterwards.`,
+    ];
+  }
+  return [`The trend looks weak. Do not buy ${escapeHtml(sc.symbol)} right now; wait for a BUY call.`];
+}
+
+function simpleCallMessage(sc) {
+  const fmtP = (v) => (v ? fmt.format(v) : "--");
+  const lines = [`${sc.side === "BUY" ? "🟢" : "🔴"} ${simpleCallHeadline(sc)}`, `${sc.name} (${sc.exchange}: ${sc.symbol}${sc.isin ? ", ISIN " + sc.isin : ""})`];
+  if (sc.side === "BUY") {
+    lines.push(
+      `Buy at: ₹${fmtP(sc.entry)}`,
+      `Qty: ${sc.shares} shares (≈ ₹${fmtP(sc.shares * sc.entry)})`,
+      `Stop-loss: ₹${fmtP(sc.stop)}`,
+      `Targets: ₹${sc.targets.filter(Boolean).map(fmtP).join(" / ₹")}`,
+      `Trail: ${sc.trailLines.join(" ")}`,
+    );
+  } else if (sc.side === "SELL") {
+    lines.push(`Exit at market: ~₹${fmtP(sc.ltp)}`);
+  }
+  lines.push(sc.priceNote, "Paper-trading indication only, not investment advice.");
+  return lines.join("\n");
+}
+
+function renderSimpleCall() {
+  const el = document.getElementById("scCard");
+  if (!el) return;
+  const sc = buildSimpleCall();
+  if (!sc) {
+    el.className = "sc-card";
+    el.innerHTML = `<div class="sc-empty">No call right now. The model is watching ${symbols().length} stocks; a card appears here as soon as there is something to do.</div>`;
+    return;
+  }
+  const tone = sc.side === "BUY" ? "buy" : "sell";
+  const [t1, t2, t3] = sc.targets;
+  const pct = (v) => (sc.entry && v ? `${(((v - sc.entry) / sc.entry) * 100).toFixed(2)}%` : "");
+  const boxes =
+    sc.side === "BUY"
+      ? `
+      <div class="sc-box"><div class="k">${sc.isOpen ? "Bought at" : "Buy at"}</div><div class="v">${inr(sc.entry)}</div><div class="h">Limit order</div></div>
+      <div class="sc-box"><div class="k">Quantity</div><div class="v">${sc.shares} shares</div><div class="h">≈ ${inr(sc.shares * sc.entry)} · 1 lot = 1 share</div></div>
+      <div class="sc-box sl"><div class="k">Stop-loss</div><div class="v">${inr(sc.stop)}</div><div class="h">Max loss ≈ ${inr(sc.shares * Math.max(sc.entry - sc.stop, 0))}</div></div>
+      <div class="sc-box tg"><div class="k">Target 1</div><div class="v">${t1 ? inr(t1) : "--"}</div><div class="h">${pct(t1)}</div></div>
+      <div class="sc-box tg"><div class="k">Target 2</div><div class="v">${t2 ? inr(t2) : "--"}</div><div class="h">${pct(t2)}</div></div>
+      <div class="sc-box tg"><div class="k">Target 3 (final exit)</div><div class="v">${t3 ? inr(t3) : "--"}</div><div class="h">${pct(t3)}</div></div>`
+      : `<div class="sc-box"><div class="k">Current price</div><div class="v">${inr(sc.ltp)}</div></div>`;
+  const conf = sc.confidence != null ? ` · Model confidence ${(Number(sc.confidence) * 100).toFixed(0)}%` : "";
+  el.className = `sc-card ${tone}`;
+  el.innerHTML = `
+    <div class="sc-title ${tone}">${escapeHtml(simpleCallHeadline(sc))}</div>
+    <div class="sc-name">${escapeHtml(sc.name)}</div>
+    <div class="sc-ids">${escapeHtml(sc.exchange)}: ${escapeHtml(sc.symbol)}${sc.isin ? " · ISIN " + escapeHtml(sc.isin) : ""} · Equity (cash)</div>
+    <div class="sc-note">${escapeHtml(sc.priceNote)}${conf}${sc.reasons.length ? " · Why: " + escapeHtml(sc.reasons.join("; ")) : ""}</div>
+    <div class="sc-grid">${boxes}</div>
+    <div class="k" style="font-size:12px;font-weight:600;margin-bottom:4px">What to do</div>
+    <ol class="sc-steps">${simpleCallSteps(sc).map((s) => `<li>${s}</li>`).join("")}</ol>
+    ${sc.trailLines.length ? `<div class="k" style="font-size:12px;font-weight:600;margin-bottom:4px">Trailing plan</div><ul class="sc-steps">${sc.trailLines.map((s) => `<li>${escapeHtml(s)}</li>`).join("")}</ul>` : ""}
+    <div class="sc-actions"><button type="button" class="btn primary" id="scCopyBtn">Copy call</button><span class="sc-note" id="scCopyNote"></span></div>`;
+  document.getElementById("scCopyBtn").onclick = async () => {
+    await navigator.clipboard.writeText(simpleCallMessage(sc));
+    document.getElementById("scCopyNote").textContent = "Copied. Paste it anywhere (WhatsApp, Telegram, notes).";
+  };
 }
 
 function todayRoundTrips() {
@@ -702,12 +883,28 @@ function drawPriceChart() {
     return;
   }
 
-  const vals = candles.flatMap((c) => [c.high, c.low, c.sma_10, c.sma_30].filter((v) => v != null));
+  const up = cssVar("--primary");
+  const down = cssVar("--destructive");
+  const muted = cssVar("--muted-foreground");
+  const sc = buildSimpleCall();
+  const showLevels = sc && sc.symbol === selectedSymbol && sc.side === "BUY";
+  const levels = showLevels
+    ? [
+        { v: sc.entry, label: sc.isOpen ? "Bought" : "Buy", color: cssVar("--foreground"), dash: [] },
+        { v: sc.stop, label: "SL", color: down, dash: [5, 4] },
+        ...sc.targets.map((t, i) => ({ v: t, label: `T${i + 1}`, color: up, dash: [2, 3] })),
+      ].filter((l) => l.v > 0)
+    : [];
+
+  const vals = candles.flatMap((c) => [c.high, c.low]).concat(levels.map((l) => l.v));
   const min = Math.min(...vals);
   const max = Math.max(...vals);
-  const pad = (max - min) * 0.08 || 1;
+  const pad = (max - min) * 0.06 || 1;
+  const left = 8;
+  const right = w - 92;
   const y = (v) => h - 22 - ((v - min + pad) / (max - min + pad * 2)) * (h - 40);
-  const x = (i) => 10 + (i / (candles.length - 1)) * (w - 20);
+  const step = (right - left) / candles.length;
+  const x = (i) => left + step * (i + 0.5);
 
   ctx.strokeStyle = cssVar("--border");
   ctx.lineWidth = 1;
@@ -719,16 +916,82 @@ function drawPriceChart() {
     ctx.stroke();
   }
 
-  line(ctx, candles.map((c, i) => [x(i), y(c.close)]), cssVar("--chart-1"), 2);
-  line(ctx, candles.map((c, i) => (c.sma_10 == null ? null : [x(i), y(c.sma_10)])), cssVar("--chart-3"), 1.4);
-  line(ctx, candles.map((c, i) => (c.sma_30 == null ? null : [x(i), y(c.sma_30)])), cssVar("--chart-5"), 1.4);
+  const bodyW = Math.max(1, step * 0.6);
+  candles.forEach((c, i) => {
+    const color = c.close >= c.open ? up : down;
+    ctx.strokeStyle = color;
+    ctx.fillStyle = color;
+    ctx.lineWidth = 1;
+    ctx.beginPath();
+    ctx.moveTo(x(i), y(c.high));
+    ctx.lineTo(x(i), y(c.low));
+    ctx.stroke();
+    const top = y(Math.max(c.open, c.close));
+    ctx.fillRect(x(i) - bodyW / 2, top, bodyW, Math.max(1, y(Math.min(c.open, c.close)) - top));
+  });
+  line(ctx, candles.map((c, i) => (c.sma_30 == null ? null : [x(i), y(c.sma_30)])), cssVar("--chart-5"), 1);
 
-  ctx.fillStyle = cssVar("--muted-foreground");
   ctx.font = "11px 'JetBrains Mono', monospace";
-  const liveNote = row.live_ltp ? ` · LTP ${fmt.format(row.live_ltp)}` : "";
-  ctx.fillText(`${selectedSymbol}${liveNote}`, 8, 12);
-  ctx.fillText(max.toFixed(1), 8, h - 8);
-  ctx.fillText(min.toFixed(1), 8, h - 22);
+  levels.forEach((l) => {
+    ctx.strokeStyle = l.color;
+    ctx.setLineDash(l.dash);
+    ctx.lineWidth = 1.2;
+    ctx.beginPath();
+    ctx.moveTo(left, y(l.v));
+    ctx.lineTo(right + 4, y(l.v));
+    ctx.stroke();
+    ctx.setLineDash([]);
+    ctx.fillStyle = l.color;
+    ctx.fillText(`${l.label} ${fmt.format(l.v)}`, right + 8, y(l.v) + 4);
+  });
+
+  const times = candles.map((c) => new Date(c.time).getTime());
+  const indexAt = (iso) => {
+    if (!iso) return -1;
+    const t = new Date(iso).getTime();
+    if (!(t >= times[0]) || t > times[times.length - 1] + 5 * 60_000) return -1;
+    let best = 0;
+    times.forEach((tt, i) => {
+      if (Math.abs(tt - t) < Math.abs(times[best] - t)) best = i;
+    });
+    return best;
+  };
+  const marker = (i, kind, label) => {
+    const c = candles[i];
+    const isBuy = kind === "buy";
+    const px = x(i);
+    const py = isBuy ? y(c.low) + 6 : y(c.high) - 6;
+    ctx.fillStyle = isBuy ? up : down;
+    ctx.beginPath();
+    if (isBuy) {
+      ctx.moveTo(px, py);
+      ctx.lineTo(px - 5, py + 8);
+      ctx.lineTo(px + 5, py + 8);
+    } else {
+      ctx.moveTo(px, py);
+      ctx.lineTo(px - 5, py - 8);
+      ctx.lineTo(px + 5, py - 8);
+    }
+    ctx.fill();
+    ctx.font = "bold 10px system-ui";
+    ctx.fillText(label, px - 10, isBuy ? py + 19 : py - 11);
+  };
+  (state.trade_calls || [])
+    .filter((c) => c.symbol === selectedSymbol)
+    .forEach((c) => {
+      const iOpen = indexAt(c.opened_at);
+      if (iOpen >= 0 && c.call === "BUY") marker(iOpen, "buy", "BUY");
+      const iClose = indexAt(c.closed_at);
+      if (iClose >= 0) marker(iClose, "sell", c.status === "TARGET_HIT" ? "TGT" : "EXIT");
+    });
+  if (sc && sc.symbol === selectedSymbol && !sc.isOpen && (sc.side === "BUY" || sc.side === "SELL")) {
+    marker(candles.length - 1, sc.side === "BUY" ? "buy" : "sell", sc.side === "BUY" ? "BUY?" : "SELL");
+  }
+
+  ctx.fillStyle = muted;
+  ctx.font = "11px 'JetBrains Mono', monospace";
+  const liveNote = row.live_ltp ? ` · LTP ${fmt.format(row.live_ltp)}` : ` · last close ${fmt.format(row.last_close || 0)}`;
+  ctx.fillText(`${row.stock_name || selectedSymbol}${liveNote}`, 8, 12);
 }
 
 function drawEquityChart() {
@@ -833,6 +1096,7 @@ document.getElementById("marketSearch")?.addEventListener("input", (e) => {
   renderMarketScreener(isLive());
 });
 
+initSimpleCallSettings();
 connect();
 fetchState();
 startPolling();

@@ -598,12 +598,14 @@ class LivePaperEngine:
         equity = self.broker.mark_to_market(self._latest_prices)
         position = self.broker.position(symbol)
         signal_trade_call = None
+        last_close = float(feature_frame.iloc[-1]["close"])
+        reference_price = live_ltp if live_ltp > 0 else last_close
         if open_call is None:
             preview = prediction_trade_call(
                 meta["symbol"],
                 meta["segment"],
                 meta["stock_name"],
-                live_ltp,
+                reference_price,
                 atr_value,
                 next_move,
                 equity=equity,
@@ -613,8 +615,16 @@ class LivePaperEngine:
             )
             if preview is not None:
                 signal_trade_call = preview.to_dict()
+                signal_trade_call["price_source"] = "live_ltp" if live_ltp > 0 else "last_close"
+        instrument_key = meta.get("instrument_key", "")
         return {
             "symbol": symbol,
+            "stock_name": meta["stock_name"],
+            "isin": instrument_key.split("|", 1)[1] if "|" in instrument_key else "",
+            "exchange": "NSE",
+            "last_close": round(last_close, 4),
+            "atr": round(atr_value, 4),
+            "trail_atr_mult": self.config.risk.trail_atr_mult,
             "live_ltp": round(live_ltp, 4),
             "feature_bars": len(feature_frame),
             "last_feature_bar_time": pd.Timestamp(feature_frame.iloc[-1]["timestamp"]).isoformat(),

@@ -338,3 +338,34 @@ tbody tr:hover { background: var(--accent); }
   .sidebar { display: none; }
   .metric-strip { grid-template-columns: repeat(2, minmax(0,1fr)); }
 }
+
+.simple-call { margin-bottom: 16px; }
+.sc-settings { display: flex; gap: 12px; flex-wrap: wrap; margin-bottom: 10px; }
+.sc-settings label { display: flex; flex-direction: column; gap: 4px; font-size: 11px; color: var(--muted-foreground); }
+.sc-settings input, .sc-settings select {
+  background: var(--card); color: var(--foreground); border: 1px solid var(--input);
+  border-radius: 6px; padding: 6px 8px; font-size: 13px; min-width: 150px;
+}
+.sc-card {
+  background: var(--card); border: 1px solid var(--border); border-left: 4px solid var(--muted-foreground);
+  border-radius: var(--radius); padding: 16px 18px;
+}
+.sc-card.buy { border-left-color: var(--primary); }
+.sc-card.sell { border-left-color: var(--destructive); }
+.sc-empty { color: var(--muted-foreground); font-size: 13px; }
+.sc-title { font-size: 20px; font-weight: 700; }
+.sc-title.buy { color: var(--primary); }
+.sc-title.sell { color: var(--destructive); }
+.sc-name { font-size: 15px; font-weight: 600; margin-top: 2px; }
+.sc-ids { font-size: 11.5px; color: var(--muted-foreground); margin-top: 2px; font-family: "JetBrains Mono", ui-monospace, monospace; }
+.sc-note { font-size: 11.5px; color: var(--muted-foreground); margin-top: 6px; }
+.sc-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 8px; margin: 14px 0; }
+.sc-box { background: var(--muted); border-radius: 8px; padding: 8px 10px; }
+.sc-box .k { font-size: 10.5px; color: var(--muted-foreground); text-transform: uppercase; letter-spacing: 0.05em; }
+.sc-box .v { font-size: 16px; font-weight: 700; font-family: "JetBrains Mono", ui-monospace, monospace; margin-top: 2px; }
+.sc-box .h { font-size: 11px; color: var(--muted-foreground); margin-top: 2px; }
+.sc-box.sl .v { color: var(--destructive); }
+.sc-box.tg .v { color: var(--primary); }
+.sc-steps { margin: 0 0 12px; padding-left: 20px; font-size: 13px; line-height: 1.6; }
+.sc-actions { display: flex; gap: 8px; align-items: center; }
+.sc-foot { font-size: 10.5px; color: var(--muted-foreground); margin-top: 6px; }
