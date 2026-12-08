@@ -161,8 +161,8 @@ function renderHeader(live) {
   const running = !!state.running;
 
   document.getElementById("pageTitle").textContent = live
-    ? "Live NSE paper algorithm"
-    : "Intraday replay paper algorithm";
+    ? "Live NSE paper trading"
+    : "Intraday replay paper trading";
 
   if (isWarming()) {
     document.getElementById("pageMeta").textContent =
@@ -184,8 +184,8 @@ function renderHeader(live) {
     document.getElementById("sbMarket").textContent = running ? "Replaying" : "Paused";
   }
 
-  document.getElementById("sbMode").textContent = live ? "Paper · live feed" : "Paper · replay";
-  document.getElementById("sbSubtitle").textContent = live ? "Paper trading lab" : "Replay paper lab";
+  document.getElementById("sbMode").textContent = live ? "Live paper" : "Replay";
+  document.getElementById("sbSubtitle").textContent = live ? "NSE paper trading" : "NSE replay";
   document.getElementById("sbUpdated").textContent = new Date(state.generated_at).toLocaleTimeString("en-IN", {
     hour12: false,
   });
@@ -198,8 +198,8 @@ function renderHeader(live) {
   pauseBtn.textContent = running ? "Pause" : "Resume";
 
   document.getElementById("footerNote").textContent = live
-    ? "Paisa paper lab · delayed Upstox quotes · paper fills at LTP · no broker orders"
-    : "Paisa paper lab · historical replay · fills at next-bar open · no broker orders";
+    ? "Paisa · delayed Upstox NSE quotes · paper fills at LTP · no live orders"
+    : "Paisa · NSE historical replay · fills at next-bar open · no live orders";
 }
 
 function renderSidebar(live, syms) {
@@ -278,7 +278,7 @@ function renderKeyStatistics() {
     ["Avg Loss", signedInr(overall.avg_loss_inr || 0)],
     ["Profit Factor", profitFactor == null ? "--" : Number(profitFactor).toFixed(2)],
     ["Expectancy", signedInr(overall.expectancy_inr || 0)],
-    ["Total Costs", inr(overall.total_costs_inr || 0)],
+    ["Costs (STT+GST+stamp)", inr(overall.total_costs_inr || 0)],
     ["Closed Trades", String(overall.closed_trades || 0)],
     ["Fills", String(overall.total_fills || 0)],
   ];
