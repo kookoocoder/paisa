@@ -1,56 +1,69 @@
 <!doctype html>
-<html lang="en" class="dark">
+<html lang="en">
 <head>
 <meta charset="utf-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1" />
 <title>Paisa · NSE Paper Trading</title>
-<link rel="preconnect" href="https://fonts.googleapis.com" />
-<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
-<link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500;600&family=IBM+Plex+Sans:wght@400;500;600;700&display=swap" rel="stylesheet" />
-<link rel="stylesheet" href="/static/styles.css?v=11" />
+<link rel="stylesheet" href="/static/styles.css?v=12" />
 </head>
-<body class="lab">
+<body class="kite">
 
-<div class="lab-ribbon">
-  <div class="ribbon-brand">
+<header class="kite-top">
+  <div class="kite-brand">
     <div class="mark">P</div>
     <div>
       <div class="name">Paisa</div>
-        <div class="sub" id="sbSubtitle">NSE paper trading</div>
+      <div class="sub" id="sbSubtitle">NSE paper</div>
     </div>
   </div>
-  <div class="ribbon-algo">
-    <span class="algo-kicker">NSE cash</span>
-    <strong id="pageTitle">NSE paper trading</strong>
-    <span class="meta" id="pageMeta">Connecting to backend…</span>
+
+  <div class="kite-indices" id="kiteIndices">
+    <div class="idx">
+      <span class="idx-name" id="idx1Name">NIFTY 50</span>
+      <span class="idx-ltp" id="idx1Ltp">--</span>
+      <span class="idx-chg" id="idx1Chg">--</span>
+    </div>
+    <div class="idx">
+      <span class="idx-name" id="idx2Name">SENSEX</span>
+      <span class="idx-ltp" id="idx2Ltp">--</span>
+      <span class="idx-chg" id="idx2Chg">--</span>
+    </div>
   </div>
-  <div class="ribbon-actions">
-    <span class="badge paper" id="paperBadge">PAPER NSE</span>
-    <span class="badge live" id="connBadge"><span class="dot"></span><span id="connLabel">Live</span></span>
+
+  <nav class="kite-nav">
+    <button type="button" class="nav-item active" data-nav="overview">Dashboard</button>
+    <button type="button" class="nav-item" data-nav="trade-calls">Orders</button>
+    <button type="button" class="nav-item" data-nav="ledger">Holdings</button>
+    <button type="button" class="nav-item" data-nav="positions">Positions</button>
+    <button type="button" class="nav-item live-only" data-nav="screener">Market</button>
+    <button type="button" class="nav-item" data-nav="funds">Funds</button>
+  </nav>
+
+  <div class="kite-user">
+    <span class="badge paper" id="paperBadge">PAPER</span>
+    <span class="badge live" id="connBadge"><span class="dot"></span><span id="connLabel">Feed</span></span>
     <span class="badge" id="runningBadge"><span class="dot"></span><span id="runningLabel">--</span></span>
     <button type="button" class="btn" id="pauseBtn">Pause</button>
     <button type="button" class="btn" id="resetBtn">Reset</button>
-    <button type="button" class="btn primary" id="snapshotBtn">Copy snapshot</button>
+    <button type="button" class="btn" id="snapshotBtn">Snapshot</button>
+    <div class="funds-chip">
+      <span>Available</span>
+      <strong id="mCash">--</strong>
+    </div>
   </div>
-</div>
+</header>
 
-<div class="shell">
-  <aside class="sidebar">
-    <div class="nav-group">
-      <div class="nav-label">Workspace</div>
-      <button type="button" class="nav-item active" data-nav="overview"><span>Charts</span><span class="dot"></span></button>
-      <button type="button" class="nav-item" data-nav="positions"><span>Positions</span></button>
-      <button type="button" class="nav-item" data-nav="trade-calls"><span>Trade calls</span></button>
-      <button type="button" class="nav-item" data-nav="ledger"><span>Ledger</span></button>
-      <button type="button" class="nav-item live-only" data-nav="screener"><span>NSE screener</span></button>
+<div class="kite-shell">
+  <aside class="marketwatch">
+    <div class="mw-search">
+      <input id="watchSearch" type="search" placeholder="Search eg: infy, nifty fut, gold mcx" maxlength="64" />
     </div>
-
-    <div class="nav-group">
-      <div class="nav-label">Watchlist</div>
-      <div id="watchlistNav"></div>
+    <div class="mw-head">
+      <span>Watchlist <span class="muted" id="watchCount">0</span></span>
+      <span class="muted">Default</span>
     </div>
-
-    <div class="sb-status">
+    <div id="watchlistNav" class="mw-list"></div>
+    <div class="mw-status">
       <div class="row"><span>Connection</span><strong id="sbConnection">connecting</strong></div>
       <div class="row"><span>Mode</span><strong id="sbMode">--</strong></div>
       <div class="row"><span>Market</span><strong id="sbMarket">--</strong></div>
@@ -59,140 +72,101 @@
   </aside>
 
   <main>
-    <section class="metric-strip lab-kpis">
-      <div class="metric"><span class="label">Equity</span><span class="value mono" id="mEquity">--</span><span class="delta" id="mEquityDelta">--</span></div>
-      <div class="metric"><span class="label">Cash</span><span class="value mono" id="mCash">--</span><span class="delta">Available</span></div>
-      <div class="metric"><span class="label">Net Profit</span><span class="value mono" id="mReturn">--</span><span class="delta">Since inception</span></div>
-      <div class="metric"><span class="label">Realized P&amp;L</span><span class="value mono" id="mRealized">--</span><span class="delta">Closed trades</span></div>
-      <div class="metric"><span class="label">Unrealized P&amp;L</span><span class="value mono" id="mUnrealized">--</span><span class="delta">Open positions</span></div>
-      <div class="metric"><span class="label">Trades</span><span class="value mono" id="mTrades">--</span><span class="delta" id="mTradesDelta">Costs --</span></div>
-    </section>
+    <div class="page-meta hidden">
+      <h1 id="pageTitle">NSE paper trading</h1>
+      <div class="meta" id="pageMeta">Connecting to backend…</div>
+    </div>
 
     <div id="panel-overview" class="panel-view active">
-      <div class="lab-split">
-        <div class="lab-chart-col">
-          <section class="simple-call" id="simpleCallSection">
-            <div class="sc-settings">
-              <label>Trading capital (₹)
-                <input id="scCapital" type="number" min="1000" step="1000" value="100000" />
-              </label>
-              <label>Max loss per trade (%)
-                <input id="scRisk" type="number" min="0.1" max="5" step="0.1" value="1" />
-              </label>
-              <label>Trailing stop-loss
-                <select id="scTrail">
-                  <option value="step">Move SL up after each target (recommended)</option>
-                  <option value="atr">Follow price automatically (ATR trail)</option>
-                  <option value="none">Fixed SL, no trailing</option>
-                </select>
-              </label>
-            </div>
-            <div class="sc-card" id="scCard">
-              <div class="sc-empty">Waiting for the first paper call…</div>
-            </div>
-            <div class="sc-foot">Paper-trading indication only, not investment advice. No broker orders are placed.</div>
-          </section>
-
-          <section class="active-call hidden" id="activeCallSection" aria-hidden="true">
-            <div class="ac-head">
-              <div class="ac-stock">
-                <span id="acSymbol">--</span>
-                <span class="sub" id="acSubtitle">No active trade call</span>
-              </div>
-              <div class="ac-badges">
-                <span class="badge up" id="acCallBadge"><span class="dot"></span>--</span>
-                <span class="badge" id="acStatusBadge">IDLE</span>
-              </div>
-            </div>
-            <div class="ac-fields">
-              <div class="ac-field entry"><div class="k">Entry</div><div class="v" id="acEntry">--</div></div>
-              <div class="ac-field sl"><div class="k">Stop loss</div><div class="v" id="acStop">--</div></div>
-              <div class="ac-field"><div class="k">Quantity</div><div class="v" id="acQty">--</div></div>
-            </div>
-            <div class="ac-fields" style="margin-bottom:0">
-              <div class="ac-field target"><div class="k">Target 1</div><div class="v" id="acT1">--</div></div>
-              <div class="ac-field target"><div class="k">Target 2</div><div class="v" id="acT2">--</div></div>
-              <div class="ac-field target"><div class="k">Target 3</div><div class="v" id="acT3">--</div></div>
-            </div>
-            <div class="ac-pnl">
-              <div class="desc">Open P&amp;L · <strong id="acQtyInline">--</strong> qty @ entry · LTP <strong id="acLtp">--</strong></div>
-              <div class="figs">
-                <div class="amt" id="acPnl">--</div>
-                <div class="pct" id="acPnlPct">--</div>
-              </div>
-            </div>
-          </section>
-
-          <div class="card chart-card">
-            <div class="card-head">
-              <h2>NSE candles · entry, SL, targets</h2>
-              <select id="symbolSelect"></select>
-            </div>
-            <div class="card-body">
-              <canvas id="priceChart" width="900" height="300"></canvas>
-            </div>
-          </div>
+      <div class="chart-toolbar">
+        <div class="chart-sym">
+          <strong id="chartSymbol">--</strong>
+          <span class="muted" id="chartName">--</span>
+          <span class="ltp" id="chartLtp">--</span>
+          <span id="chartChg">--</span>
         </div>
-
-        <aside class="lab-stats-col">
-          <div class="card kpi-card">
-            <div class="card-head">
-              <h2>Session stats</h2>
-              <span class="note">INR · STT / GST / stamp in costs</span>
-            </div>
-            <div class="card-body tight">
-              <table class="kpi-table">
-                <tbody id="kpiBody"></tbody>
-              </table>
-            </div>
-          </div>
-          <div class="card">
-            <div class="card-head"><h2>Equity curve (₹)</h2></div>
-            <div class="card-body">
-              <canvas id="equityChart" width="500" height="150"></canvas>
-            </div>
-          </div>
-          <div class="card">
-            <div class="card-head"><h2>Next move</h2></div>
-            <div class="card-body">
-              <div class="signal-row">
-                <div class="signal-score" id="sigScore">--</div>
-                <div class="signal-meta">
-                  <span class="badge up" id="sigAction">--</span>
-                  <span class="dir" id="sigDir">--</span>
-                  <span class="conf" id="sigConf">--</span>
-                </div>
-              </div>
-              <div class="reasons" id="sigReasons">--</div>
-            </div>
-          </div>
-        </aside>
+        <select id="symbolSelect"></select>
+        <div class="bs">
+          <button type="button" class="btn buy" id="buyBtn">B</button>
+          <button type="button" class="btn sell" id="sellBtn">S</button>
+        </div>
+      </div>
+      <div class="chart-wrap">
+        <canvas id="priceChart" width="1100" height="420"></canvas>
       </div>
 
+      <section class="ticket" id="simpleCallSection">
+        <div class="ticket-settings">
+          <label>Capital (₹) <input id="scCapital" type="number" min="1000" step="1000" value="100000" /></label>
+          <label>Risk % <input id="scRisk" type="number" min="0.1" max="5" step="0.1" value="1" /></label>
+          <label>Trail
+            <select id="scTrail">
+              <option value="step">SL up after each target</option>
+              <option value="atr">ATR trail</option>
+              <option value="none">Fixed SL</option>
+            </select>
+          </label>
+        </div>
+        <div class="sc-card" id="scCard">
+          <div class="sc-empty">No paper call yet.</div>
+        </div>
+        <div class="sc-foot">Paper indication only. No broker orders are placed.</div>
+      </section>
+
+      <section class="active-call hidden" id="activeCallSection" aria-hidden="true">
+        <div class="ac-head">
+          <div class="ac-stock">
+            <span id="acSymbol">--</span>
+            <span class="sub" id="acSubtitle">No active trade call</span>
+          </div>
+          <div class="ac-badges">
+            <span class="badge up" id="acCallBadge"><span class="dot"></span>--</span>
+            <span class="badge" id="acStatusBadge">IDLE</span>
+          </div>
+        </div>
+        <div class="ac-fields">
+          <div class="ac-field entry"><div class="k">Entry</div><div class="v" id="acEntry">--</div></div>
+          <div class="ac-field sl"><div class="k">Stop loss</div><div class="v" id="acStop">--</div></div>
+          <div class="ac-field"><div class="k">Quantity</div><div class="v" id="acQty">--</div></div>
+        </div>
+        <div class="ac-fields">
+          <div class="ac-field target"><div class="k">Target 1</div><div class="v" id="acT1">--</div></div>
+          <div class="ac-field target"><div class="k">Target 2</div><div class="v" id="acT2">--</div></div>
+          <div class="ac-field target"><div class="k">Target 3</div><div class="v" id="acT3">--</div></div>
+        </div>
+        <div class="ac-pnl">
+          <div class="desc">Open P&amp;L · <strong id="acQtyInline">--</strong> qty · LTP <strong id="acLtp">--</strong></div>
+          <div class="figs">
+            <div class="amt" id="acPnl">--</div>
+            <div class="pct" id="acPnlPct">--</div>
+          </div>
+        </div>
+      </section>
+
       <section class="dock" id="labDock">
-        <div class="dock-tabs" role="tablist" aria-label="Paper trading results">
+        <div class="dock-tabs" role="tablist">
           <button type="button" class="dock-tab active" data-dock="holdings">Positions</button>
-          <button type="button" class="dock-tab" data-dock="orders">Trade calls</button>
-          <button type="button" class="dock-tab" data-dock="trades">Fills</button>
-          <button type="button" class="dock-tab" data-dock="logs">Logs</button>
-          <button type="button" class="dock-tab" data-dock="indicators">Indicators</button>
+          <button type="button" class="dock-tab" data-dock="orders">Orders</button>
+          <button type="button" class="dock-tab" data-dock="trades">Trades</button>
+          <button type="button" class="dock-tab" data-dock="logs">Activity</button>
+          <button type="button" class="dock-tab" data-dock="indicators">Depth / indicators</button>
         </div>
         <div class="dock-pane active" id="dock-holdings">
           <table>
-            <thead><tr><th>Symbol</th><th class="num">Qty</th><th class="num">LTP</th><th class="num">Stop</th><th class="num">Target</th></tr></thead>
+            <thead><tr><th>Instrument</th><th class="num">Qty</th><th class="num">LTP</th><th class="num">SL</th><th class="num">Target</th></tr></thead>
             <tbody id="positionsBody"></tbody>
           </table>
         </div>
         <div class="dock-pane" id="dock-orders">
-          <div class="dock-note" id="tradeCallsNote">Entry / stop / target · paper fills at next-bar open or LTP</div>
+          <div class="dock-note" id="tradeCallsNote">Paper orders · entry / SL / target</div>
           <table>
-            <thead><tr><th>Time</th><th>Symbol</th><th>Call</th><th class="num">Entry</th><th class="num">Stop</th><th class="num">Target</th><th>Status</th></tr></thead>
+            <thead><tr><th>Time</th><th>Instrument</th><th>Type</th><th class="num">Entry</th><th class="num">SL</th><th class="num">Target</th><th>Status</th></tr></thead>
             <tbody id="tradeCallsBody"></tbody>
           </table>
         </div>
         <div class="dock-pane" id="dock-trades">
           <table>
-            <thead><tr><th>Symbol</th><th class="num">Qty</th><th class="num">Price</th><th class="num">Total cost</th><th class="num">P&amp;L</th></tr></thead>
+            <thead><tr><th>Instrument</th><th class="num">Qty</th><th class="num">Avg</th><th class="num">Cost</th><th class="num">P&amp;L</th></tr></thead>
             <tbody id="fillsBody"></tbody>
           </table>
         </div>
@@ -207,10 +181,10 @@
 
     <div id="panel-positions" class="panel-view">
       <div class="card">
-        <div class="card-head"><h2>Open positions</h2></div>
+        <div class="card-head"><h2>Positions</h2></div>
         <div class="card-body tight">
           <table>
-            <thead><tr><th>Symbol</th><th class="num">Qty</th><th class="num">LTP</th><th class="num">Stop</th><th class="num">Target</th><th class="num">Unrealized</th></tr></thead>
+            <thead><tr><th>Instrument</th><th class="num">Qty</th><th class="num">LTP</th><th class="num">SL</th><th class="num">Target</th><th class="num">P&amp;L</th></tr></thead>
             <tbody id="positionsBodyAlt"></tbody>
           </table>
         </div>
@@ -219,16 +193,13 @@
 
     <div id="panel-trade-calls" class="panel-view">
       <div class="card">
-        <div class="card-head">
-          <h2>Trade calls</h2>
-          <span class="note">Systematic NSE paper calls · no broker orders</span>
-        </div>
+        <div class="card-head"><h2>Orders</h2><span class="note">Paper calls only</span></div>
         <div class="card-body tight scroll-420">
           <table>
             <thead>
               <tr>
-                <th>Time</th><th>Stock</th><th>Segment</th><th>Call</th>
-                <th class="num">Entry</th><th class="num">Stop</th><th class="num">Target</th>
+                <th>Time</th><th>Stock</th><th>Segment</th><th>Type</th>
+                <th class="num">Entry</th><th class="num">SL</th><th class="num">Target</th>
                 <th class="num">Exit</th><th>Status</th>
               </tr>
             </thead>
@@ -239,31 +210,53 @@
     </div>
 
     <div id="panel-ledger" class="panel-view">
-      <section class="day-pnl">
-        <div class="day-pnl-card">
-          <span class="k">Total P&amp;L today</span>
-          <span class="v" id="dayPnl">--</span>
-        </div>
-        <div class="day-pnl-card">
-          <span class="k">Win rate today</span>
-          <span class="v" id="dayWinRate">--</span>
-        </div>
-        <div class="day-pnl-card">
-          <span class="k">Session P&amp;L</span>
-          <span class="v" id="dayPnlAlt">--</span>
-        </div>
-        <div class="day-pnl-card">
-          <span class="k">Session win rate</span>
-          <span class="v" id="dayWinRateAlt">--</span>
-        </div>
-      </section>
       <div class="card">
-        <div class="card-head"><h2>Trade ledger</h2></div>
+        <div class="card-head"><h2>Holdings</h2></div>
         <div class="card-body tight scroll-420">
           <table>
-            <thead><tr><th>Time</th><th>Symbol</th><th>Side</th><th class="num">Qty</th><th class="num">Price</th><th class="num">P&amp;L</th><th>Outcome</th></tr></thead>
+            <thead><tr><th>Time</th><th>Instrument</th><th>Side</th><th class="num">Qty</th><th class="num">Price</th><th class="num">P&amp;L</th><th>Outcome</th></tr></thead>
             <tbody id="ledgerBody"></tbody>
           </table>
+        </div>
+      </div>
+    </div>
+
+    <div id="panel-funds" class="panel-view">
+      <section class="metric-strip">
+        <div class="metric"><span class="label">Equity</span><span class="value mono" id="mEquity">--</span><span class="delta" id="mEquityDelta">--</span></div>
+        <div class="metric"><span class="label">Return</span><span class="value mono" id="mReturn">--</span><span class="delta">Since start</span></div>
+        <div class="metric"><span class="label">Realized P&amp;L</span><span class="value mono" id="mRealized">--</span><span class="delta">Closed</span></div>
+        <div class="metric"><span class="label">Unrealized P&amp;L</span><span class="value mono" id="mUnrealized">--</span><span class="delta">Open</span></div>
+        <div class="metric"><span class="label">Trades</span><span class="value mono" id="mTrades">--</span><span class="delta" id="mTradesDelta">Costs --</span></div>
+      </section>
+      <section class="day-pnl">
+        <div class="day-pnl-card"><span class="k">P&amp;L today</span><span class="v" id="dayPnl">--</span></div>
+        <div class="day-pnl-card"><span class="k">Win rate</span><span class="v" id="dayWinRate">--</span></div>
+        <div class="day-pnl-card"><span class="k">Session P&amp;L</span><span class="v" id="dayPnlAlt">--</span></div>
+        <div class="day-pnl-card"><span class="k">Session win rate</span><span class="v" id="dayWinRateAlt">--</span></div>
+      </section>
+      <div class="funds-grid">
+        <div class="card">
+          <div class="card-head"><h2>Margins</h2><span class="note">INR · STT / GST / stamp in costs</span></div>
+          <div class="card-body tight"><table class="kpi-table"><tbody id="kpiBody"></tbody></table></div>
+        </div>
+        <div class="card">
+          <div class="card-head"><h2>Equity curve</h2></div>
+          <div class="card-body"><canvas id="equityChart" width="500" height="150"></canvas></div>
+        </div>
+        <div class="card">
+          <div class="card-head"><h2>Next move</h2></div>
+          <div class="card-body">
+            <div class="signal-row">
+              <div class="signal-score" id="sigScore">--</div>
+              <div class="signal-meta">
+                <span class="badge up" id="sigAction">--</span>
+                <span class="dir" id="sigDir">--</span>
+                <span class="conf" id="sigConf">--</span>
+              </div>
+            </div>
+            <div class="reasons" id="sigReasons">--</div>
+          </div>
         </div>
       </div>
     </div>
@@ -271,8 +264,8 @@
     <div id="panel-screener" class="panel-view">
       <div class="card">
         <div class="card-head">
-          <h2>Live NSE market</h2>
-          <span class="note" id="screenerNote">Delayed Upstox quotes · paper strategy runs on watchlist only</span>
+          <h2>Marketwatch</h2>
+          <span class="note" id="screenerNote">Delayed Upstox quotes · paper trades on watchlist only</span>
         </div>
         <div class="card-body">
           <div class="screener-toolbar">
@@ -283,7 +276,7 @@
             <table>
               <thead>
                 <tr>
-                  <th>Symbol</th><th>Name</th><th class="num">LTP</th><th class="num">Change %</th>
+                  <th>Instrument</th><th>Name</th><th class="num">LTP</th><th class="num">Chg %</th>
                   <th class="num">Open</th><th class="num">High</th><th class="num">Low</th><th class="num">Volume</th>
                 </tr>
               </thead>
@@ -294,10 +287,10 @@
       </div>
     </div>
 
-    <div class="footer-note" id="footerNote">Paisa · NSE paper trading only · no live orders are placed</div>
+    <div class="footer-note" id="footerNote">Paisa paper terminal · NSE cash · no live orders</div>
   </main>
 </div>
 
-<script src="/static/app.js?v=11"></script>
+<script src="/static/app.js?v=12"></script>
 </body>
 </html>

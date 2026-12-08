@@ -2,6 +2,7 @@ let state = null;
 let selectedSymbol = null;
 let activePanel = "overview";
 let marketFilter = "";
+let watchFilter = "";
 let wsConnected = false;
 let pollTimer = null;
 
@@ -138,6 +139,8 @@ function render() {
   }
 
   renderHeader(live);
+  renderIndices();
+  renderChartQuote();
   renderSidebar(live, syms);
   renderMetrics();
   renderKeyStatistics();
@@ -202,16 +205,91 @@ function renderHeader(live) {
     : "Paisa · NSE historical replay · fills at next-bar open · no live orders";
 }
 
+function quoteChange(symbol) {
+  const row = symbolState(symbol) || {};
+  const candles = row.candles || [];
+  const ltp = Number(row.live_ltp ?? row.close ?? row.last_close ?? 0);
+  const prev = candles.length >= 2 ? Number(candles[candles.length - 2].close) : Number(row.open || ltp);
+  const chg = ltp - prev;
+  const pct = prev ? (chg / prev) * 100 : 0;
+  return { ltp, chg, pct, name: row.stock_name || symbol };
+}
+
+function universeQuote(needle) {
+  const rows = state?.market_universe || [];
+  const key = String(needle).toUpperCase();
+  return rows.find((row) => String(row.symbol || "").toUpperCase().includes(key) || String(row.name || "").toUpperCase().includes(key));
+}
+
+function fillIndex(prefix, label, ltp, pct) {
+  const nameEl = document.getElementById(`${prefix}Name`);
+  const ltpEl = document.getElementById(`${prefix}Ltp`);
+  const chgEl = document.getElementById(`${prefix}Chg`);
+  if (!nameEl) return;
+  nameEl.textContent = label;
+  ltpEl.textContent = ltp ? fmt.format(ltp) : "--";
+  const text = pct || pct === 0 ? `${pct >= 0 ? "+" : ""}${pct.toFixed(2)}%` : "--";
+  chgEl.textContent = text;
+  chgEl.className = "idx-chg " + tone(pct);
+}
+
+function renderIndices() {
+  const nifty = universeQuote("NIFTY 50") || universeQuote("NIFTY");
+  const sensex = universeQuote("SENSEX");
+  const fallback = symbols();
+  if (nifty) {
+    fillIndex("idx1", "NIFTY 50", Number(nifty.ltp), Number(nifty.change_pct));
+  } else if (fallback[0]) {
+    const q = quoteChange(fallback[0]);
+    fillIndex("idx1", fallback[0], q.ltp, q.pct);
+  }
+  if (sensex) {
+    fillIndex("idx2", "SENSEX", Number(sensex.ltp), Number(sensex.change_pct));
+  } else if (fallback[1]) {
+    const q = quoteChange(fallback[1]);
+    fillIndex("idx2", fallback[1], q.ltp, q.pct);
+  }
+}
+
+function renderChartQuote() {
+  const q = selectedSymbol ? quoteChange(selectedSymbol) : { ltp: 0, pct: 0, name: "--" };
+  const symEl = document.getElementById("chartSymbol");
+  if (!symEl) return;
+  symEl.textContent = selectedSymbol || "--";
+  document.getElementById("chartName").textContent = q.name || "--";
+  document.getElementById("chartLtp").textContent = q.ltp ? fmt.format(q.ltp) : "--";
+  const chg = document.getElementById("chartChg");
+  chg.textContent = q.ltp ? `${q.pct >= 0 ? "+" : ""}${q.pct.toFixed(2)}%` : "--";
+  chg.className = tone(q.pct);
+}
+
 function renderSidebar(live, syms) {
   const watchlist = document.getElementById("watchlistNav");
-  watchlist.innerHTML = syms
+  const query = watchFilter.trim().toLowerCase();
+  const filtered = query
+    ? syms.filter((s) => {
+        const row = symbolState(s);
+        return `${s} ${row?.stock_name || ""}`.toLowerCase().includes(query);
+      })
+    : syms;
+  const count = document.getElementById("watchCount");
+  if (count) count.textContent = `(${filtered.length})`;
+  watchlist.innerHTML = filtered
     .map((s) => {
-      const row = symbolState(s);
-      const ltp = row?.live_ltp ?? row?.close ?? 0;
+      const q = quoteChange(s);
       const active = s === selectedSymbol ? " active" : "";
-      return `<button type="button" class="nav-item${active}" data-symbol="${escapeHtml(s)}"><span>${escapeHtml(s)}</span><span class="mono muted" style="font-size:11px">${fmt.format(ltp)}</span></button>`;
+      const chgClass = tone(q.pct);
+      return `<button type="button" class="mw-row${active}" data-symbol="${escapeHtml(s)}">
+        <span class="sym">${escapeHtml(s)}</span>
+        <span class="chg ${chgClass}">${q.pct >= 0 ? "+" : ""}${q.pct.toFixed(2)}%</span>
+        <span class="ltp ${chgClass}">${fmt.format(q.ltp)}</span>
+        <span class="mw-bs">
+          <span class="mw-mini buy" data-symbol="${escapeHtml(s)}" data-side="BUY">B</span>
+          <span class="mw-mini sell" data-symbol="${escapeHtml(s)}" data-side="SELL">S</span>
+        </span>
+      </button>`;
     })
-    .join("");
+    .join("") || `<div class="empty">No instruments</div>`;
 }
 
 function renderMetrics() {
@@ -1117,12 +1195,29 @@ document.querySelectorAll(".dock-tab").forEach((btn) => {
 });
 
 document.getElementById("watchlistNav").addEventListener("click", (event) => {
+  const sideBtn = event.target.closest("[data-side]");
   const btn = event.target.closest("[data-symbol]");
   if (!btn) return;
   selectedSymbol = btn.dataset.symbol;
   setPanel("overview");
   render();
+  if (sideBtn) {
+    document.getElementById("simpleCallSection")?.scrollIntoView({ behavior: "smooth", block: "nearest" });
+  }
 });
+
+document.getElementById("watchSearch")?.addEventListener("input", (e) => {
+  watchFilter = e.target.value;
+  if (state) renderSidebar(isLive(), symbols());
+});
+
+function focusPaperTicket() {
+  setPanel("overview");
+  document.getElementById("simpleCallSection")?.scrollIntoView({ behavior: "smooth", block: "nearest" });
+}
+
+document.getElementById("buyBtn")?.addEventListener("click", focusPaperTicket);
+document.getElementById("sellBtn")?.addEventListener("click", focusPaperTicket);
 
 document.getElementById("symbolSelect").addEventListener("change", (e) => {
   selectedSymbol = e.target.value;
