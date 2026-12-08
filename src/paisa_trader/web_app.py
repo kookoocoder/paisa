@@ -37,7 +37,7 @@ def create_app(config: ReplayConfig | None = None) -> FastAPI:
                 with suppress(asyncio.CancelledError):
                     await task
 
-    app = FastAPI(title="Paisa Intraday Replay", lifespan=lifespan)
+    app = FastAPI(title="Paisa Replay Paper Lab", lifespan=lifespan)
     app.state.engine = engine
     app.mount("/static", StaticFiles(directory=static_dir), name="static")
 

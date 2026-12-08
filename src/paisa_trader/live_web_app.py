@@ -33,7 +33,7 @@ def create_app(config: LivePaperConfig | None = None) -> FastAPI:
             with suppress(asyncio.CancelledError):
                 await task
 
-    app = FastAPI(title="Paisa Live Paper Trading", lifespan=lifespan)
+    app = FastAPI(title="Paisa Paper Trading Lab", lifespan=lifespan)
     app.state.engine = engine
     app.mount("/static", StaticFiles(directory=static_dir), name="static")
 
