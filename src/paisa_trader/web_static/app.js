@@ -109,7 +109,7 @@ function setConnection(status) {
   document.getElementById("sbConnection").textContent = text;
   const badge = document.getElementById("connBadge");
   badge.className = "badge " + (status === "connected" ? "live" : status === "error" ? "down" : "warn");
-  document.getElementById("connLabel").textContent = status === "connected" ? "Live" : text;
+  document.getElementById("connLabel").textContent = status === "connected" ? "Feed" : text;
 }
 
 async function control(action) {
@@ -140,6 +140,7 @@ function render() {
   renderHeader(live);
   renderSidebar(live, syms);
   renderMetrics();
+  renderKeyStatistics();
   renderSimpleCall();
   renderActiveCall();
   renderDayStats();
@@ -160,8 +161,8 @@ function renderHeader(live) {
   const running = !!state.running;
 
   document.getElementById("pageTitle").textContent = live
-    ? "Live NSE paper trading"
-    : "Intraday replay paper trading";
+    ? "Live NSE paper algorithm"
+    : "Intraday replay paper algorithm";
 
   if (isWarming()) {
     document.getElementById("pageMeta").textContent =
@@ -183,8 +184,8 @@ function renderHeader(live) {
     document.getElementById("sbMarket").textContent = running ? "Replaying" : "Paused";
   }
 
-  document.getElementById("sbMode").textContent = live ? "Live paper" : "Replay";
-  document.getElementById("sbSubtitle").textContent = live ? "Live paper terminal" : "Replay terminal";
+  document.getElementById("sbMode").textContent = live ? "Paper · live feed" : "Paper · replay";
+  document.getElementById("sbSubtitle").textContent = live ? "Paper trading lab" : "Replay paper lab";
   document.getElementById("sbUpdated").textContent = new Date(state.generated_at).toLocaleTimeString("en-IN", {
     hour12: false,
   });
@@ -197,8 +198,8 @@ function renderHeader(live) {
   pauseBtn.textContent = running ? "Pause" : "Resume";
 
   document.getElementById("footerNote").textContent = live
-    ? "Paisa terminal · delayed Upstox quotes · paper fills at LTP · no live orders"
-    : "Paisa terminal · historical replay · fills at next-bar open · no live orders";
+    ? "Paisa paper lab · delayed Upstox quotes · paper fills at LTP · no broker orders"
+    : "Paisa paper lab · historical replay · fills at next-bar open · no broker orders";
 }
 
 function renderSidebar(live, syms) {
@@ -241,6 +242,49 @@ function renderMetrics() {
 
   document.getElementById("mTrades").textContent = String(stats().overall?.closed_trades ?? fills.length);
   document.getElementById("mTradesDelta").textContent = `Costs ${inr(costs)}`;
+}
+
+function maxDrawdownPct(points) {
+  let peak = 0;
+  let maxDd = 0;
+  for (const point of points || []) {
+    const equity = Number(point.equity || 0);
+    if (equity > peak) peak = equity;
+    if (peak > 0) maxDd = Math.min(maxDd, (equity - peak) / peak);
+  }
+  return maxDd * 100;
+}
+
+function renderKeyStatistics() {
+  const body = document.getElementById("kpiBody");
+  if (!body) return;
+  const overall = stats().overall || {};
+  const portfolio = state.portfolio || {};
+  const cap = capital();
+  const curve = portfolio.equity_curve || [];
+  const drawdown = maxDrawdownPct(curve);
+  const winRate = Number(overall.win_rate || 0) * 100;
+  const lossRate = overall.closed_trades
+    ? ((overall.losing_trades || 0) / overall.closed_trades) * 100
+    : 0;
+  const profitFactor = overall.profit_factor;
+  const rows = [
+    ["Net Profit", signedInr(cap.realized_pnl_inr ?? stats().portfolio?.realized_pnl_inr ?? 0)],
+    ["Unrealized", signedInr(cap.unrealized_pnl_inr ?? stats().portfolio?.unrealized_pnl_inr ?? 0)],
+    ["Drawdown", `${drawdown.toFixed(2)}%`],
+    ["Win Rate", `${winRate.toFixed(1)}%`],
+    ["Loss Rate", `${lossRate.toFixed(1)}%`],
+    ["Avg Win", signedInr(overall.avg_win_inr || 0)],
+    ["Avg Loss", signedInr(overall.avg_loss_inr || 0)],
+    ["Profit Factor", profitFactor == null ? "--" : Number(profitFactor).toFixed(2)],
+    ["Expectancy", signedInr(overall.expectancy_inr || 0)],
+    ["Total Costs", inr(overall.total_costs_inr || 0)],
+    ["Closed Trades", String(overall.closed_trades || 0)],
+    ["Fills", String(overall.total_fills || 0)],
+  ];
+  body.innerHTML = rows
+    .map(([label, value]) => `<tr><td>${label}</td><td class="mono">${value}</td></tr>`)
+    .join("");
 }
 
 function pickActiveCall() {
@@ -1055,8 +1099,21 @@ function escapeHtml(value) {
   );
 }
 
+function setDockTab(tab) {
+  document.querySelectorAll(".dock-tab").forEach((el) => {
+    el.classList.toggle("active", el.dataset.dock === tab);
+  });
+  document.querySelectorAll(".dock-pane").forEach((el) => {
+    el.classList.toggle("active", el.id === `dock-${tab}`);
+  });
+}
+
 document.querySelectorAll(".nav-item[data-nav]").forEach((btn) => {
   btn.addEventListener("click", () => setPanel(btn.dataset.nav));
+});
+
+document.querySelectorAll(".dock-tab").forEach((btn) => {
+  btn.addEventListener("click", () => setDockTab(btn.dataset.dock));
 });
 
 document.getElementById("watchlistNav").addEventListener("click", (event) => {
